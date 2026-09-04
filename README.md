@@ -40,9 +40,10 @@ Docs: `http://localhost:8000/docs`
 3. Restart → `/help` shows hierarchy.
 
 **Commands you see:**
-- **Client** (all): `/register` (get 10char ownerid) `/my-ownerid`
+- **Client** (all): `/register` (get static `ownerid` 10char + `secret` 64 + `version` 1.0) `/my-ownerid` `/details` (**new: shows your `client id`, `secret`, `version` + app names list — these 4 `app name + client id/secret/version` are what end-users use to login**)
+- **Client changeable (your static creds):** `/update-client-id new_id` (10 A-Z0-9, unique) `/update-client-secret [new_secret]` (64 hex or auto) `/update-client-version new_version` (cascades to all your apps)
 - **Owner only:** `/client-list` `/client-info user` `/client-set-premium user true/false` `/client-set-limits user max_apps max_keys`
-- **Apps** (`name/ownerid/secret/version`): `/app-create name version` (checks 1 app limit unless premium) `/app-list` `/app-info` `/app-delete` `/app-regen-secret`
+- **Apps** (`name` + your static `ownerid/secret/version`): `/app-create name version` (checks 1 app limit unless premium; secret/version auto from your client details) `/app-list` `/app-info` `/app-delete` `/app-regen-secret`
 - **Keys** (with HWID SID pauses/bans): `/key-create app amount duration level` (checks 50 keys limit) `/key-list` `/key-info` (sessions) `/key-ban` `/key-unban` `/key-pause` `/key-delete` `/key-reset-hwid` (clears `WindowsIdentity` SID) `/key-edit` (note/level/extend)
 - **Vars/Sessions/Data:** `/var-set|list|delete` `/stats` `/sessions` `/user-list` `/blacklist-add`
 

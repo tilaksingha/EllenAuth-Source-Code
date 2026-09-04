@@ -61,9 +61,24 @@ async def mongo_delete_one(col: str, filt: dict):
     return await get_mongo()[col].delete_one(filt)
 
 # ---------- Client helpers ----------
+async def _ensure_client_fields(client: dict) -> dict:
+    # Backfill missing secret/version for old clients
+    needs_update = {}
+    if not client.get("secret"):
+        needs_update["secret"] = generate_secret(64)
+    if not client.get("version"):
+        needs_update["version"] = "1.0"
+    if needs_update and settings.is_mongo:
+        await mongo_update_one("clients", {"discord_id": client["discord_id"]}, {"$set": needs_update})
+        client.update(needs_update)
+    return client
+
 async def get_client_by_discord(discord_id: str) -> dict | None:
     if settings.is_mongo:
-        return await mongo_find_one("clients", {"discord_id": str(discord_id)})
+        c = await mongo_find_one("clients", {"discord_id": str(discord_id)})
+        if c:
+            return await _ensure_client_fields(c)
+        return None
     else:
         # SQLite fallback: use sqlalchemy clients table? But we haven't defined clients in SQLite.
         # For fallback, store in memory dict via sqlite? For local dev without mongo, we can emulate clients via applications owner check?
@@ -84,15 +99,21 @@ async def get_client_by_discord(discord_id: str) -> dict | None:
 
 async def get_client_by_ownerid(ownerid: str) -> dict | None:
     if settings.is_mongo:
-        return await mongo_find_one("clients", {"ownerid": ownerid})
+        c = await mongo_find_one("clients", {"ownerid": ownerid})
+        if c:
+            return await _ensure_client_fields(c)
+        return None
     else:
         return None
 
 async def create_client(discord_id: str, ownerid: str | None = None, premium: bool = False) -> dict:
     ownerid = ownerid or generate_ownerid()
+    # Client-level static credentials (per spec: client id, secret, version static & unique, changeable)
     doc = {
         "discord_id": str(discord_id),
-        "ownerid": ownerid,
+        "ownerid": ownerid,  # client id
+        "secret": generate_secret(64),  # client secret 64 hex
+        "version": "1.0",  # client version default 1.0
         "premium": premium,
         "limits": {"max_apps": DEFAULT_MAX_APPS if not premium else 9999, "max_keys_per_app": DEFAULT_MAX_KEYS_PER_APP if not premium else 999999, "features": {"vars": True, "blacklist": True, "pause": True}},
         "created_at": utcnow(),
@@ -134,6 +155,67 @@ async def set_client_limits(discord_id: str, max_apps: int | None = None, max_ke
         res = await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": upd})
         return res.modified_count > 0
     return False
+
+async def update_client_id(discord_id: str, new_ownerid: str) -> tuple[bool, str]:
+    # Validate 10 chars, alphanumeric, uniqueness
+    if len(new_ownerid) != 10:
+        return False, "client id (ownerid) must be exactly 10 chars"
+    if not re.match(r"^[A-Za-z0-9]{10}$", new_ownerid):
+        return False, "client id must be alphanumeric 10 chars"
+    new_ownerid = new_ownerid.upper()
+    if await get_client_by_ownerid(new_ownerid):
+        return False, "client id already taken"
+    client = await get_client_by_discord(discord_id)
+    if not client:
+        return False, "Not registered"
+    old_ownerid = client["ownerid"]
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        m = get_mongo()
+        # Update client
+        await m.clients.update_one({"discord_id": str(discord_id)}, {"$set": {"ownerid": new_ownerid}})
+        # Cascade to applications, licenses, sessions, variables, blacklists, users
+        await m.applications.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        await m.licenses.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        await m.sessions.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        await m.variables.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        await m.blacklists.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        try:
+            await m.users.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        except Exception:
+            pass
+        return True, new_ownerid
+    return False, "Mongo required"
+
+async def update_client_secret(discord_id: str, new_secret: str | None = None) -> tuple[bool, str]:
+    # If no new_secret, generate
+    if new_secret is None:
+        new_secret = generate_secret(64)
+    if len(new_secret) != 64:
+        return False, "secret must be 64 hex chars"
+    if not re.match(r"^[a-fA-F0-9]{64}$", new_secret):
+        return False, "secret must be hex 64 chars"
+    if settings.is_mongo:
+        await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": {"secret": new_secret}})
+        # Optionally cascade to applications secrets as well to keep app-level in sync
+        client = await get_client_by_discord(discord_id)
+        if client:
+            from api.mongo import get_mongo
+            await get_mongo()["applications"].update_many({"ownerid": client["ownerid"]}, {"$set": {"secret": new_secret}})
+        return True, new_secret
+    return False, "Mongo required"
+
+async def update_client_version(discord_id: str, new_version: str) -> tuple[bool, str]:
+    if not new_version or len(new_version) > 32:
+        return False, "version 1-32 chars"
+    if settings.is_mongo:
+        await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": {"version": new_version}})
+        client = await get_client_by_discord(discord_id)
+        if client:
+            from api.mongo import get_mongo
+            await get_mongo()["applications"].update_many({"ownerid": client["ownerid"]}, {"$set": {"version": new_version}})
+        return True, new_version
+    return False, "Mongo required"
 
 # ---------- Application helpers ----------
 async def get_app(name: str, ownerid: str) -> dict | None:
@@ -187,8 +269,16 @@ async def list_apps_by_discord(discord_id: str) -> list[dict]:
             res = await db.execute(select(Application).where(Application.owner_id == str(discord_id)))
             return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id} for a in res.scalars().all()]
 
-async def create_app(name: str, ownerid: str, discord_owner_id: str, version: str = "1.0", hwid_lock: bool = True) -> dict:
-    secret = generate_secret(64)
+async def create_app(name: str, ownerid: str, discord_owner_id: str, version: str | None = None, hwid_lock: bool = True) -> dict:
+    # Use client-level static secret/version if exists (per spec: client id/secret/version static)
+    client = await get_client_by_ownerid(ownerid)
+    if client and client.get("secret"):
+        secret = client["secret"]
+        # Use provided version or client's version
+        version = version or client.get("version") or "1.0"
+    else:
+        secret = generate_secret(64)
+        version = version or "1.0"
     seller_key = generate_seller_key()
     doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "name": name, "ownerid": ownerid, "discord_owner_id": str(discord_owner_id), "secret": secret, "seller_key": seller_key, "version": version, "hwid_lock": hwid_lock, "enabled": True, "created_at": utcnow()}
     # Ensure id consistency
