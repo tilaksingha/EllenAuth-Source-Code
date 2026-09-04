@@ -1,0 +1,514 @@
+"""
+RAFF AUTH — DB Helpers (Mongo 7 primary, SQLite fallback)
+All data management via Mongo when MONGODB_URI is set; else fallback to SQLAlchemy SQLite for local offline dev.
+Collections/tables mirror KeyAuth concepts + owner->client hierarchy.
+"""
+import uuid, secrets, string, re
+from datetime import datetime, timezone, timedelta
+from config import settings, DEFAULT_MAX_APPS, DEFAULT_MAX_KEYS_PER_APP
+# Lazy import to avoid circular at top; get_mongo imported inside functions where needed
+
+# ---------- OwnerID generation (KeyAuth: 10 chars) ----------
+def generate_ownerid() -> str:
+    # KeyAuth checks ownerid.Length == 10, secret.Length == 64
+    alphabet = string.ascii_letters + string.digits  # allow both, but typical is hex/alpha
+    # Use 10 char uppercase letters + digits for readability
+    return "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(10))
+
+def generate_secret(length: int = 64) -> str:
+    return secrets.token_hex(length // 2)
+
+def generate_seller_key() -> str:
+    return f"seller_{secrets.token_urlsafe(32)}"
+
+def generate_license_key(segment_len: int = 4, segments: int = 4) -> str:
+    alphabet = string.ascii_uppercase + string.digits
+    parts = ["".join(secrets.choice(alphabet) for _ in range(segment_len)) for _ in range(segments)]
+    return f"RAFF-{'-'.join(parts)}"
+
+def utcnow(): return datetime.now(timezone.utc)
+
+def is_owner_discord(discord_id: str) -> bool:
+    return str(discord_id) in settings.owner_id_list
+
+# ---------- Mongo helpers ----------
+async def mongo_find_one(col: str, filt: dict):
+    from api.mongo import get_mongo
+    return await get_mongo()[col].find_one(filt)
+
+async def mongo_insert_one(col: str, doc: dict):
+    from api.mongo import get_mongo
+    res = await get_mongo()[col].insert_one(doc)
+    return res
+
+async def mongo_count(col: str, filt: dict):
+    from api.mongo import get_mongo
+    return await get_mongo()[col].count_documents(filt)
+
+async def mongo_find(col: str, filt: dict, limit=0, sort=None):
+    from api.mongo import get_mongo
+    cur = get_mongo()[col].find(filt)
+    if sort: cur = cur.sort(sort)
+    if limit: cur = cur.limit(limit)
+    return await cur.to_list(length=limit or 100)
+
+async def mongo_update_one(col: str, filt: dict, update: dict):
+    from api.mongo import get_mongo
+    return await get_mongo()[col].update_one(filt, update)
+
+async def mongo_delete_one(col: str, filt: dict):
+    from api.mongo import get_mongo
+    return await get_mongo()[col].delete_one(filt)
+
+# ---------- Client helpers ----------
+async def get_client_by_discord(discord_id: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("clients", {"discord_id": str(discord_id)})
+    else:
+        # SQLite fallback: use sqlalchemy clients table? But we haven't defined clients in SQLite.
+        # For fallback, store in memory dict via sqlite? For local dev without mongo, we can emulate clients via applications owner check?
+        # Simpler: For SQLite fallback, treat ownerid = discord_id (10 char padded) and premium = is_owner
+        # Return synthetic client
+        if is_owner_discord(discord_id):
+            return {"discord_id": str(discord_id), "ownerid": str(discord_id).zfill(10)[-10:], "premium": True, "limits": {"max_apps": 999, "max_keys": 9999}}
+        # check if any application exists with that discord_owner_id -> return
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.owner_id == str(discord_id)))
+            app = res.scalars().first()
+            # fallback heuristic: if app exists, client exists
+            return None  # for SQLite, registration not needed; we will create via fallback logic later
+    return None
+
+async def get_client_by_ownerid(ownerid: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("clients", {"ownerid": ownerid})
+    else:
+        return None
+
+async def create_client(discord_id: str, ownerid: str | None = None, premium: bool = False) -> dict:
+    ownerid = ownerid or generate_ownerid()
+    doc = {
+        "discord_id": str(discord_id),
+        "ownerid": ownerid,
+        "premium": premium,
+        "limits": {"max_apps": DEFAULT_MAX_APPS if not premium else 9999, "max_keys_per_app": DEFAULT_MAX_KEYS_PER_APP if not premium else 999999, "features": {"vars": True, "blacklist": True, "pause": True}},
+        "created_at": utcnow(),
+        "apps_created": 0,
+        "keys_created": 0,
+    }
+    if settings.is_mongo:
+        await mongo_insert_one("clients", doc)
+        return doc
+    else:
+        # For SQLite fallback, we don't persist clients; return synthetic
+        return doc
+
+async def ensure_client(discord_id: str) -> dict:
+    """Get or create client via /register logic."""
+    c = await get_client_by_discord(discord_id)
+    if c: return c
+    # Check if is owner -> premium
+    premium = is_owner_discord(discord_id)
+    # generate unique ownerid
+    for _ in range(5):
+        oid = generate_ownerid()
+        if not await get_client_by_ownerid(oid):
+            return await create_client(discord_id, oid, premium)
+    raise RuntimeError("Failed to generate ownerid")
+
+async def set_client_premium(discord_id: str, premium: bool) -> bool:
+    if settings.is_mongo:
+        res = await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": {"premium": premium, "limits.max_apps": 9999 if premium else DEFAULT_MAX_APPS, "limits.max_keys_per_app": 999999 if premium else DEFAULT_MAX_KEYS_PER_APP}})
+        return res.modified_count > 0
+    return False
+
+async def set_client_limits(discord_id: str, max_apps: int | None = None, max_keys: int | None = None) -> bool:
+    if settings.is_mongo:
+        upd = {}
+        if max_apps is not None: upd["limits.max_apps"] = max_apps
+        if max_keys is not None: upd["limits.max_keys_per_app"] = max_keys
+        if not upd: return False
+        res = await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": upd})
+        return res.modified_count > 0
+    return False
+
+# ---------- Application helpers ----------
+async def get_app(name: str, ownerid: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("applications", {"name": name, "ownerid": ownerid})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.name == name, Application.owner_id == ownerid))
+            app = res.scalar_one_or_none()
+            if not app: return None
+            return {"_id": app.id, "id": app.id, "name": app.name, "ownerid": app.owner_id, "owner_id": app.owner_id, "secret": app.secret, "seller_key": app.seller_key, "version": app.version, "hwid_lock": app.hwid_lock, "enabled": app.enabled, "created_at": app.created_at, "discord_owner_id": app.owner_id}
+
+async def get_app_by_name_global(name: str) -> list[dict]:
+    if settings.is_mongo:
+        return await mongo_find("applications", {"name": name})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.name == name))
+            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id, "_id": a.id, "created_at": a.created_at} for a in res.scalars().all()]
+
+async def list_apps_by_ownerid(ownerid: str) -> list[dict]:
+    if settings.is_mongo:
+        return await mongo_find("applications", {"ownerid": ownerid})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.owner_id == ownerid))
+            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id, "_id": a.id} for a in res.scalars().all()]
+
+async def list_apps_by_discord(discord_id: str) -> list[dict]:
+    # discord owner -> find client -> list by ownerid
+    client = await get_client_by_discord(discord_id)
+    if client:
+        return await list_apps_by_ownerid(client["ownerid"])
+    # Fallback for owner or old sqlite apps where ownerid == discord_id
+    if settings.is_mongo:
+        return await mongo_find("applications", {"discord_owner_id": str(discord_id)})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.owner_id == str(discord_id)))
+            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id} for a in res.scalars().all()]
+
+async def create_app(name: str, ownerid: str, discord_owner_id: str, version: str = "1.0", hwid_lock: bool = True) -> dict:
+    secret = generate_secret(64)
+    seller_key = generate_seller_key()
+    doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "name": name, "ownerid": ownerid, "discord_owner_id": str(discord_owner_id), "secret": secret, "seller_key": seller_key, "version": version, "hwid_lock": hwid_lock, "enabled": True, "created_at": utcnow()}
+    # Ensure id consistency
+    doc["id"] = doc["_id"]
+    if settings.is_mongo:
+        await mongo_insert_one("applications", doc)
+        return doc
+    else:
+        from api.database import AsyncSessionLocal
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            app = Application(id=doc["id"], name=name, owner_id=ownerid, secret=secret, seller_key=seller_key, version=version, hwid_lock=hwid_lock)
+            db.add(app); await db.commit(); await db.refresh(app)
+            return doc
+
+async def delete_app(name: str, ownerid: str) -> bool:
+    if settings.is_mongo:
+        res = await mongo_delete_one("applications", {"name": name, "ownerid": ownerid})
+        # cascade licenses etc
+        await get_mongo()["licenses"].delete_many({"app_name": name, "ownerid": ownerid})
+        await get_mongo()["variables"].delete_many({"app_name": name, "ownerid": ownerid})
+        return res.deleted_count > 0
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.name == name, Application.owner_id == ownerid))
+            app = res.scalar_one_or_none()
+            if not app: return False
+            await db.delete(app); await db.commit()
+            return True
+
+# ---------- License helpers ----------
+async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 1, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None) -> list[dict]:
+    app = await get_app(app_name, ownerid)
+    if not app: raise ValueError("App not found")
+    keys = []
+    for _ in range(amount):
+        raw = f"{prefix}-{generate_license_key()}" if prefix else generate_license_key()
+        # ensure unique
+        for _ in range(5):
+            exists = await mongo_find_one("licenses", {"key": raw}) if settings.is_mongo else None
+            if not exists:
+                if not settings.is_mongo:
+                    # check sqlite
+                    from api.database import AsyncSessionLocal
+                    from sqlalchemy import select
+                    from api.models import License
+                    async with AsyncSessionLocal() as db:
+                        exists2 = await db.execute(select(License).where(License.key == raw))
+                        if not exists2.scalar_one_or_none():
+                            break
+                else:
+                    break
+            raw = f"{prefix}-{generate_license_key()}" if prefix else generate_license_key()
+        duration = None if duration_days == 0 else duration_days
+        expires = utcnow() + timedelta(days=duration) if duration is not None else None
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "key": raw, "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "level": level, "duration_days": duration, "expires_at": expires, "hwid": None, "status": "active", "note": note, "created_by": created_by_discord, "created_at": utcnow(), "last_login": None, "uses": 0}
+        doc["id"] = doc["_id"]
+        if settings.is_mongo:
+            await mongo_insert_one("licenses", doc)
+        else:
+            from api.database import AsyncSessionLocal
+            from api.models import License
+            async with AsyncSessionLocal() as db:
+                lic = License(id=doc["id"], key=raw, app_id=doc["app_id"], level=level, duration_days=duration, expires_at=expires, note=note, created_by=created_by_discord)
+                db.add(lic); await db.commit()
+        keys.append(doc)
+    return keys
+
+async def get_license(key: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("licenses", {"key": key})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import License
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(License).where(License.key == key))
+            lic = res.scalar_one_or_none()
+            if not lic: return None
+            return {"id": lic.id, "_id": lic.id, "key": lic.key, "app_id": lic.app_id, "level": lic.level, "duration_days": lic.duration_days, "expires_at": lic.expires_at, "hwid": lic.hwid, "status": lic.status, "note": lic.note, "created_at": lic.created_at, "uses": lic.uses, "ownerid": None, "app_name": None}  # ownerid not stored in sqlite; need to fetch via app
+
+async def get_license_for_app(key: str, app_name: str, ownerid: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("licenses", {"key": key, "app_name": app_name, "ownerid": ownerid})
+    else:
+        # SQLite: need to join via app
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import License, Application
+        async with AsyncSessionLocal() as db:
+            # find app first
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return None
+            res = await db.execute(select(License).where(License.key == key, License.app_id == app.id))
+            lic = res.scalar_one_or_none()
+            if not lic: return None
+            return {"id": lic.id, "key": lic.key, "app_id": lic.app_id, "level": lic.level, "expires_at": lic.expires_at, "hwid": lic.hwid, "status": lic.status, "uses": lic.uses, "app_name": app_name, "ownerid": ownerid}
+
+async def list_licenses(app_name: str, ownerid: str, status: str | None = None, limit: int = 50) -> list[dict]:
+    if settings.is_mongo:
+        filt = {"app_name": app_name, "ownerid": ownerid}
+        if status: filt["status"] = status
+        return await mongo_find("licenses", filt, limit=limit, sort=[("created_at", -1)])
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import License, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return []
+            q = select(License).where(License.app_id == app.id)
+            if status: q = q.where(License.status == status)
+            q = q.order_by(License.created_at.desc()).limit(limit)
+            res = await db.execute(q)
+            return [{"key": l.key, "status": l.status, "level": l.level, "expires_at": l.expires_at, "hwid": l.hwid, "uses": l.uses, "created_at": l.created_at, "id": l.id} for l in res.scalars().all()]
+
+async def update_license(key: str, ownerid: str | None = None, app_name: str | None = None, **fields) -> bool:
+    if settings.is_mongo:
+        filt = {"key": key}
+        if ownerid: filt["ownerid"] = ownerid
+        if app_name: filt["app_name"] = app_name
+        res = await mongo_update_one("licenses", filt, {"$set": fields})
+        return res.modified_count > 0
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import License, Application
+        async with AsyncSessionLocal() as db:
+            if app_name and ownerid:
+                a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+                app = a_res.scalar_one_or_none()
+                if not app: return False
+                res = await db.execute(select(License).where(License.key == key, License.app_id == app.id))
+            else:
+                res = await db.execute(select(License).where(License.key == key))
+            lic = res.scalar_one_or_none()
+            if not lic: return False
+            for k, v in fields.items():
+                setattr(lic, k, v)
+            await db.commit()
+            return True
+
+async def delete_license(key: str, ownerid: str | None = None, app_name: str | None = None) -> bool:
+    if settings.is_mongo:
+        filt = {"key": key}
+        if ownerid: filt["ownerid"] = ownerid
+        if app_name: filt["app_name"] = app_name
+        res = await mongo_delete_one("licenses", filt)
+        return res.deleted_count > 0
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import License, Application
+        async with AsyncSessionLocal() as db:
+            if app_name and ownerid:
+                a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+                app = a_res.scalar_one_or_none()
+                if not app: return False
+                res = await db.execute(select(License).where(License.key == key, License.app_id == app.id))
+            else:
+                res = await db.execute(select(License).where(License.key == key))
+            lic = res.scalar_one_or_none()
+            if not lic: return False
+            await db.delete(lic); await db.commit()
+            return True
+
+# ---------- Checks for limits ----------
+async def can_create_app(discord_id: str) -> tuple[bool, str]:
+    if is_owner_discord(discord_id):
+        return True, ""
+    client = await get_client_by_discord(discord_id)
+    if not client:
+        return False, "Not registered. Use /register first."
+    if client.get("premium"):
+        return True, ""
+    max_apps = client.get("limits", {}).get("max_apps", DEFAULT_MAX_APPS)
+    if max_apps == 9999 or max_apps is None:
+        return True, ""
+    count = len(await list_apps_by_ownerid(client["ownerid"]))
+    if count >= max_apps:
+        return False, f"Limit reached: {max_apps} app(s). Upgrade to premium via owner."
+    return True, ""
+
+async def can_create_keys(discord_id: str, app_name: str, amount: int) -> tuple[bool, str]:
+    client = await get_client_by_discord(discord_id)
+    if not client:
+        # Should not happen
+        if is_owner_discord(discord_id):
+            return True, ""
+        return False, "Not registered"
+    if client.get("premium"):
+        return True, ""
+    app = await get_app(app_name, client["ownerid"])
+    if not app:
+        return False, "App not found"
+    max_keys = client.get("limits", {}).get("max_keys_per_app", DEFAULT_MAX_KEYS_PER_APP)
+    if max_keys == 999999 or max_keys is None:
+        return True, ""
+    existing = await mongo_count("licenses", {"app_name": app_name, "ownerid": client["ownerid"]}) if settings.is_mongo else len(await list_licenses(app_name, client["ownerid"], limit=1000))
+    if existing + amount > max_keys:
+        return False, f"Limit: {max_keys} keys per app (currently {existing}). Upgrade to premium."
+    return True, ""
+
+def is_expired(dt):
+    if dt is None: return False
+    if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
+    return dt < datetime.now(timezone.utc)
+
+# ---------- Session helpers ----------
+async def create_session(app_name: str, ownerid: str, app_id: str, license_key: str | None = None, license_id: str | None = None, hwid: str | None = None, ip: str | None = None, token: str | None = None):
+    import secrets
+    token = token or secrets.token_urlsafe(48)
+    doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "token": token, "app_name": app_name, "ownerid": ownerid, "app_id": app_id, "license_id": license_id, "license_key": license_key, "hwid": hwid, "ip": ip, "validated": True, "created_at": utcnow(), "expires_at": utcnow() + timedelta(minutes=settings.jwt_expire_minutes) if False else utcnow() + timedelta(minutes=settings.jwt_expire_minutes)}
+    # Actually use settings expiry
+    doc["expires_at"] = utcnow() + timedelta(minutes=settings.jwt_expire_minutes)
+    doc["id"] = doc["_id"]
+    if settings.is_mongo:
+        await mongo_insert_one("sessions", doc)
+    else:
+        from api.database import AsyncSessionLocal
+        from api.models import Session
+        async with AsyncSessionLocal() as db:
+            s = Session(id=doc["id"], token=token, app_id=app_id, license_id=license_id, hwid=hwid, ip=ip, expires_at=doc["expires_at"])
+            db.add(s); await db.commit()
+    return doc
+
+async def get_session(token: str, app_name: str | None = None, ownerid: str | None = None):
+    if settings.is_mongo:
+        filt = {"token": token}
+        if app_name: filt["app_name"] = app_name
+        if ownerid: filt["ownerid"] = ownerid
+        return await mongo_find_one("sessions", filt)
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Session
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Session).where(Session.token == token))
+            s = res.scalar_one_or_none()
+            if not s: return None
+            return {"token": s.token, "hwid": s.hwid, "ip": s.ip, "created_at": s.created_at, "expires_at": s.expires_at, "validated": s.validated}
+
+# ---------- Variable helpers ----------
+async def set_variable(app_name: str, ownerid: str, var_id: str, value: str, authed: bool = False):
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        await get_mongo()["variables"].update_one({"app_name": app_name, "ownerid": ownerid, "var_id": var_id}, {"$set": {"value": value, "authed": authed, "updated_at": utcnow()}, "$setOnInsert": {"created_at": utcnow()}}, upsert=True)
+        return True
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import AppVariable, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return False
+            v_res = await db.execute(select(AppVariable).where(AppVariable.app_id == app.id, AppVariable.var_id == var_id))
+            var = v_res.scalar_one_or_none()
+            if var: var.value = value; var.authed = authed
+            else: db.add(AppVariable(app_id=app.id, var_id=var_id, value=value, authed=authed))
+            await db.commit()
+            return True
+
+async def get_variable(app_name: str, ownerid: str, var_id: str):
+    if settings.is_mongo:
+        return await mongo_find_one("variables", {"app_name": app_name, "ownerid": ownerid, "var_id": var_id})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import AppVariable, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return None
+            v_res = await db.execute(select(AppVariable).where(AppVariable.app_id == app.id, AppVariable.var_id == var_id))
+            var = v_res.scalar_one_or_none()
+            if not var: return None
+            return {"var_id": var.var_id, "value": var.value, "authed": var.authed}
+
+async def list_variables(app_name: str, ownerid: str):
+    if settings.is_mongo:
+        return await mongo_find("variables", {"app_name": app_name, "ownerid": ownerid})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import AppVariable, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return []
+            res = await db.execute(select(AppVariable).where(AppVariable.app_id == app.id))
+            return [{"var_id": v.var_id, "value": v.value, "authed": v.authed} for v in res.scalars().all()]
+
+# ---------- Blacklist ----------
+async def is_blacklisted_mongo(app_name: str, ownerid: str, hwid: str | None, ip: str | None) -> bool:
+    if settings.is_mongo:
+        # check any entry matching hwid or ip
+        filt = {"app_name": app_name, "ownerid": ownerid}
+        cur = await mongo_find("blacklists", filt)
+        for e in cur:
+            if e.get("hwid") and hwid and e["hwid"] == hwid: return True
+            if e.get("ip") and ip and e["ip"] == ip: return True
+        return False
+    else:
+        # fallback sqlite
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Blacklist, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return False
+            res = await db.execute(select(Blacklist).where(Blacklist.app_id == app.id))
+            for e in res.scalars().all():
+                if e.hwid and hwid and e.hwid == hwid: return True
+                if e.ip and ip and e.ip == ip: return True
+            return False
+

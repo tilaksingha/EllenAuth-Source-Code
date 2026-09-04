@@ -30,6 +30,12 @@ namespace RaffAuthSDK
         }
         public static string GetHWID()
         {
+            // KeyAuth.cs original: WindowsIdentity.GetCurrent().User.Value (SID like S-1-5-21-...)
+            // We try that first; fallback to hash for non-Windows
+            try {
+                var sid = System.Security.Principal.WindowsIdentity.GetCurrent()?.User?.Value;
+                if (!string.IsNullOrEmpty(sid)) return sid; // raw SID, stored as-is in license hwid
+            } catch {}
             string raw=Environment.MachineName+Environment.ProcessorCount+Environment.UserName;
             using var sha=SHA256.Create();
             var h=sha.ComputeHash(Encoding.UTF8.GetBytes(raw));

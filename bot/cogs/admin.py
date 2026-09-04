@@ -1,93 +1,145 @@
 """
-RAFF AUTH — Admin Cog (rewritten)
+RAFF AUTH — Admin Cog (variables, blacklist, sessions, stats) — Mongo 7
 """
 import discord
 from discord import app_commands
 from discord.ext import commands
-from sqlalchemy import select, func
-from api.database import AsyncSessionLocal, init_db
-from api.models import Application, License, User, AppVariable
+from config import settings
+from api.helpers import get_client_by_discord, get_app, is_owner_discord
+from api.mongo import init_mongo
 from bot.embeds import brand_embed, success_embed, error_embed
 
 class AdminCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
-    @app_commands.command(name="stats", description="Stats for app")
+
+    @app_commands.command(name="stats", description="Stats for app (sessions, keys, users)")
     async def stats(self, interaction: discord.Interaction, app_name: str):
-        await interaction.response.defer(ephemeral=True); await init_db()
-        async with AsyncSessionLocal() as db:
-            app=(await db.execute(select(Application).where(Application.name==app_name, Application.owner_id==str(interaction.user.id)))).scalar_one_or_none()
-            if not app: await interaction.followup.send(embed=error_embed("Not found", f"`{app_name}`"), ephemeral=True); return
-            total=(await db.execute(select(func.count(License.id)).where(License.app_id==app.id))).scalar() or 0
-            active=(await db.execute(select(func.count(License.id)).where(License.app_id==app.id, License.status=="active"))).scalar() or 0
-            banned=(await db.execute(select(func.count(License.id)).where(License.app_id==app.id, License.status=="banned"))).scalar() or 0
-            users=(await db.execute(select(func.count(User.id)).where(User.app_id==app.id))).scalar() or 0
-            vars_c=(await db.execute(select(func.count(AppVariable.id)).where(AppVariable.app_id==app.id))).scalar() or 0
-            e=brand_embed(f"📊 {app.name} — ownerid `{app.owner_id}` version `{app.version}`")
-            e.add_field(name="Keys", value=f"Total {total}\nActive {active}\nBanned {banned}", inline=True)
-            e.add_field(name="Users", value=str(users), inline=True)
-            e.add_field(name="Vars", value=str(vars_c), inline=True)
-            await interaction.followup.send(embed=e, ephemeral=True)
-    @app_commands.command(name="user-list", description="List users")
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        app = await get_app(app_name, client["ownerid"])
+        if not app and is_owner_discord(str(interaction.user.id)):
+            from api.helpers import get_app_by_name_global
+            cand = await get_app_by_name_global(app_name)
+            if cand: app = cand[0]
+        if not app: await interaction.followup.send(embed=error_embed("Not found", f"`{app_name}`"), ephemeral=True); return
+        ownerid = app.get("ownerid")
+        if settings.is_mongo:
+            from api.mongo import get_mongo
+            m = get_mongo()
+            total = await m.licenses.count_documents({"app_name": app_name, "ownerid": ownerid})
+            active = await m.licenses.count_documents({"app_name": app_name, "ownerid": ownerid, "status": "active"})
+            banned = await m.licenses.count_documents({"app_name": app_name, "ownerid": ownerid, "status": "banned"})
+            paused = await m.licenses.count_documents({"app_name": app_name, "ownerid": ownerid, "status": "paused"})
+            sessions = await m.sessions.count_documents({"app_name": app_name, "ownerid": ownerid})
+            users = await m.users.count_documents({"app_name": app_name, "ownerid": ownerid}) if "users" in await m.list_collection_names() else 0
+            vars_c = await m.variables.count_documents({"app_name": app_name, "ownerid": ownerid})
+        else:
+            # fallback sqlite counts via helpers?
+            from api.helpers import list_licenses
+            licenses = await list_licenses(app_name, ownerid, limit=1000)
+            total = len(licenses); active = sum(1 for l in licenses if l["status"]=="active"); banned=sum(1 for l in licenses if l["status"]=="banned"); paused=0; sessions=0; users=0; vars_c=0
+        e = brand_embed(f"📊 {app_name} — ownerid `{ownerid}` v`{app['version']}`")
+        e.add_field(name="Keys", value=f"Total {total}\nActive {active}\nBanned {banned}\nPaused {paused}", inline=True)
+        e.add_field(name="Sessions", value=str(sessions), inline=True)
+        e.add_field(name="Users/Vars", value=f"{users}/{vars_c}", inline=True)
+        e.add_field(name="HWID", value="WindowsIdentity SID" if app.get("hwid_lock") else "disabled", inline=True)
+        await interaction.followup.send(embed=e, ephemeral=True)
+
+    @app_commands.command(name="user-list", description="List users for app")
     async def user_list(self, interaction: discord.Interaction, app_name: str):
-        await interaction.response.defer(ephemeral=True); await init_db()
-        async with AsyncSessionLocal() as db:
-            app=(await db.execute(select(Application).where(Application.name==app_name, Application.owner_id==str(interaction.user.id)))).scalar_one_or_none()
-            if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-            users=(await db.execute(select(User).where(User.app_id==app.id).order_by(User.created_at.desc()).limit(15))).scalars().all()
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        app = await get_app(app_name, client["ownerid"])
+        if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
+        if settings.is_mongo:
+            from api.mongo import get_mongo
+            users = await get_mongo()["users"].find({"app_name": app_name, "ownerid": client["ownerid"]}).to_list(length=15)
             if not users: await interaction.followup.send(embed=brand_embed("No users",""), ephemeral=True); return
-            e=brand_embed(f"👥 {app_name} ({len(users)})")
-            for u in users: e.add_field(name=u.username, value=f"banned:{u.banned} hwid:`{u.hwid[:8] if u.hwid else 'none'}`", inline=False)
+            e = brand_embed(f"👥 {app_name} ({len(users)})")
+            for u in users: e.add_field(name=u.get("username","?"), value=f"banned:{u.get('banned')} hwid:`{u.get('hwid','')[:8] if u.get('hwid') else 'none'}`", inline=False)
             await interaction.followup.send(embed=e, ephemeral=True)
-    @app_commands.command(name="user-ban", description="Ban user")
-    async def user_ban(self, interaction: discord.Interaction, app_name: str, username: str, reason: str = "Banned by seller"):
-        await interaction.response.defer(ephemeral=True); await init_db()
-        async with AsyncSessionLocal() as db:
-            app=(await db.execute(select(Application).where(Application.name==app_name, Application.owner_id==str(interaction.user.id)))).scalar_one_or_none()
-            if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-            u=(await db.execute(select(User).where(User.username==username, User.app_id==app.id))).scalar_one_or_none()
-            if not u: await interaction.followup.send(embed=error_embed("Not found",f"`{username}`"), ephemeral=True); return
-            u.banned=True; u.banned_reason=reason; await db.commit()
-            await interaction.followup.send(embed=success_embed("Banned", f"`{username}`"), ephemeral=True)
-    @app_commands.command(name="user-unban", description="Unban user")
-    async def user_unban(self, interaction: discord.Interaction, app_name: str, username: str):
-        await interaction.response.defer(ephemeral=True); await init_db()
-        async with AsyncSessionLocal() as db:
-            app=(await db.execute(select(Application).where(Application.name==app_name, Application.owner_id==str(interaction.user.id)))).scalar_one_or_none()
-            if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-            u=(await db.execute(select(User).where(User.username==username, User.app_id==app.id))).scalar_one_or_none()
-            if not u: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-            u.banned=False; u.banned_reason=None; await db.commit()
-            await interaction.followup.send(embed=success_embed("Unbanned", f"`{username}`"), ephemeral=True)
-    @app_commands.command(name="var-set", description="Set var")
+        else:
+            await interaction.followup.send(embed=brand_embed("No users (SQLite fallback, users in licenses)",""), ephemeral=True)
+
+    @app_commands.command(name="var-set", description="Create/edit variable (global var for app, like KeyAuth var)")
+    @app_commands.describe(app_name="app name", var_id="var id", value="value", authed="require session to fetch")
     async def var_set(self, interaction: discord.Interaction, app_name: str, var_id: str, value: str, authed: bool = False):
-        await interaction.response.defer(ephemeral=True); await init_db()
-        async with AsyncSessionLocal() as db:
-            app=(await db.execute(select(Application).where(Application.name==app_name, Application.owner_id==str(interaction.user.id)))).scalar_one_or_none()
-            if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-            var=(await db.execute(select(AppVariable).where(AppVariable.app_id==app.id, AppVariable.var_id==var_id))).scalar_one_or_none()
-            if var: var.value=value; var.authed=authed
-            else: db.add(AppVariable(app_id=app.id, var_id=var_id, value=value, authed=authed))
-            await db.commit()
-            await interaction.followup.send(embed=success_embed("Var Set", f"`{var_id}`=`{value}` authed={authed}"), ephemeral=True)
-    @app_commands.command(name="var-list", description="List vars")
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        app = await get_app(app_name, client["ownerid"])
+        if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
+        from api.helpers import set_variable
+        await set_variable(app_name, client["ownerid"], var_id, value, authed)
+        await interaction.followup.send(embed=success_embed("Var Set", f"`{var_id}`=`{value}` authed={authed} for `{app_name}`"), ephemeral=True)
+
+    @app_commands.command(name="var-list", description="List variables")
     async def var_list(self, interaction: discord.Interaction, app_name: str):
-        await interaction.response.defer(ephemeral=True); await init_db()
-        async with AsyncSessionLocal() as db:
-            app=(await db.execute(select(Application).where(Application.name==app_name, Application.owner_id==str(interaction.user.id)))).scalar_one_or_none()
-            if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-            vars_=(await db.execute(select(AppVariable).where(AppVariable.app_id==app.id))).scalars().all()
-            if not vars_: await interaction.followup.send(embed=brand_embed("No vars",""), ephemeral=True); return
-            e=brand_embed(f"🔧 {app_name} vars")
-            for v in vars_: e.add_field(name=v.var_id, value=f"`{v.value[:100]}` authed={v.authed}", inline=False)
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        from api.helpers import list_variables
+        vars_ = await list_variables(app_name, client["ownerid"])
+        if not vars_: await interaction.followup.send(embed=brand_embed("No vars",""), ephemeral=True); return
+        e = brand_embed(f"🔧 {app_name} vars")
+        for v in vars_: e.add_field(name=v["var_id"], value=f"`{v['value'][:100]}` authed={v.get('authed')}", inline=False)
+        await interaction.followup.send(embed=e, ephemeral=True)
+
+    @app_commands.command(name="var-delete", description="Delete variable")
+    async def var_delete(self, interaction: discord.Interaction, app_name: str, var_id: str):
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        from api.mongo import get_mongo
+        if settings.is_mongo:
+            res = await get_mongo()["variables"].delete_one({"app_name": app_name, "ownerid": client["ownerid"], "var_id": var_id})
+            if not res.deleted_count: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
+            await interaction.followup.send(embed=success_embed("Deleted", f"`{var_id}`"), ephemeral=True)
+        else:
+            await interaction.followup.send(embed=error_embed("Mongo only",""), ephemeral=True)
+
+    @app_commands.command(name="blacklist-add", description="Blacklist hwid or ip for app")
+    @app_commands.describe(app_name="app name", hwid="HWID SID to block (or leave empty)", ip="IP to block")
+    async def blacklist_add(self, interaction: discord.Interaction, app_name: str, hwid: str | None = None, ip: str | None = None):
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        if not hwid and not ip: await interaction.followup.send(embed=error_embed("Need hwid or ip",""), ephemeral=True); return
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        app = await get_app(app_name, client["ownerid"])
+        if not app: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
+        if settings.is_mongo:
+            from api.mongo import get_mongo
+            await get_mongo()["blacklists"].insert_one({"app_name": app_name, "ownerid": client["ownerid"], "hwid": hwid, "ip": ip, "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)})
+            await interaction.followup.send(embed=success_embed("Blacklisted", f"hwid `{hwid}` ip `{ip}` for `{app_name}`"), ephemeral=True)
+        else:
+            await interaction.followup.send(embed=error_embed("Mongo only",""), ephemeral=True)
+
+    @app_commands.command(name="sessions", description="List recent sessions (data)")
+    async def sessions(self, interaction: discord.Interaction, app_name: str):
+        await interaction.response.defer(ephemeral=True); await init_mongo()
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+        if settings.is_mongo:
+            from api.mongo import get_mongo
+            sess = await get_mongo()["sessions"].find({"app_name": app_name, "ownerid": client["ownerid"]}).sort("created_at", -1).to_list(length=10)
+            if not sess: await interaction.followup.send(embed=brand_embed("No sessions",""), ephemeral=True); return
+            e = brand_embed(f"📡 Sessions {app_name}")
+            for s in sess: e.add_field(name=s["token"][:12]+"...", value=f"hwid `{s.get('hwid','')[:10]}` ip `{s.get('ip')}` <t:{int(s['created_at'].timestamp())}:R>", inline=False)
             await interaction.followup.send(embed=e, ephemeral=True)
-    @app_commands.command(name="help", description="RAFF AUTH help (KeyAuth via Discord)")
+        else:
+            await interaction.followup.send(embed=brand_embed("Sessions require Mongo",""), ephemeral=True)
+
+    @app_commands.command(name="help", description="Help - owner->client->app->key hierarchy")
     async def help_cmd(self, interaction: discord.Interaction):
-        e=brand_embed("📖 RAFF AUTH Help", "Self-hosted KeyAuth — Discord seller panel. Two things: **Application** (name, ownerid, secret, version) + **Key** (RAFF-XXXX login)")
-        e.add_field(name="📦 App (spec 4)", value="`/app-create` (creates name/ownerid/secret/version) `/app-list` `/app-info` `/app-delete` `/app-regen-secret`", inline=False)
-        e.add_field(name="🔑 Key (login credential)", value="`/key-create` `/key-list` `/key-info` `/key-ban` `/key-unban` `/key-delete` `/key-reset-hwid`", inline=False)
-        e.add_field(name="📊 Extra", value="`/stats` `/user-list|ban|unban` `/var-set|list`", inline=False)
-        e.add_field(name="🔌 SDK Constructor (all langs)", value="`RaffAuth(name, ownerid, secret, version, api_url)` — exact spec 4 + host", inline=False)
-        e.add_field(name="🌐 Targets", value="EXE, DLL, localhost, websites — see `clients/` examples", inline=False)
+        e = brand_embed("📖 RAFF AUTH Help — owner → client → app → key", "MongoDB 7, Pterodactyl-hosted, KeyAuth-style HWID = WindowsIdentity SID")
+        e.add_field(name="① Register (all)", value="`/register` → get static `ownerid` 10char (use as `ownerid` in `new api(name, ownerid, secret, version)`)\n`/my-ownerid`", inline=False)
+        e.add_field(name="② Owner controls clients", value="`/client-list` `/client-info` `/client-set-premium true/false` `/client-set-limits` (limits = max_apps/max_keys, access = premium) — owner only, default 1 app 50 keys, premium unlimited", inline=False)
+        e.add_field(name="③ Apps (owner/client)", value="`/app-create` `/app-list` `/app-info` `/app-delete` `/app-regen-secret` — uses your static ownerid, hwid_lock via SID", inline=False)
+        e.add_field(name="④ Keys (login credential)", value="`/key-create` `/key-list` `/key-info` `/key-ban` `/key-unban` `/key-pause` `/key-delete` `/key-reset-hwid` `/key-edit` — pause/ban/reset SID etc", inline=False)
+        e.add_field(name="⑤ Vars/Sessions/Data", value="`/var-set|list|delete` `/stats` `/sessions` `/user-list` `/blacklist-add`", inline=False)
+        e.add_field(name="SDK 4 params", value="`api(name, ownerid, secret, version)` then `api.init(); api.license(key)` — HWID auto = `WindowsIdentity.GetCurrent().User.Value` (see KeyAuth.cs) for C#, hash for Python/C++", inline=False)
         await interaction.response.send_message(embed=e, ephemeral=True)
 
 async def setup(bot): await bot.add_cog(AdminCog(bot))

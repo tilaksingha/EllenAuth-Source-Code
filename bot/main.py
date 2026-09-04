@@ -9,7 +9,7 @@ Pterodactyl: runs alongside FastAPI via pterodactyl/start.sh or main.py threadin
 import asyncio, logging, discord
 from discord.ext import commands
 from config import settings
-from api.database import init_db
+from api.mongo import init_mongo
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("raff_bot")
@@ -23,8 +23,8 @@ class RaffBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix=settings.bot_prefix, intents=intents, help_command=None)
     async def setup_hook(self):
-        await init_db()
-        for ext in ["bot.cogs.applications", "bot.cogs.keys", "bot.cogs.admin"]:
+        await init_mongo()
+        for ext in ["bot.cogs.clients", "bot.cogs.applications", "bot.cogs.keys", "bot.cogs.admin"]:
             try:
                 await self.load_extension(ext)
                 logger.info(f"Loaded {ext}")

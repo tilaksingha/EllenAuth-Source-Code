@@ -40,7 +40,7 @@
     },
     {
       "name": "Discord Token",
-      "description": "Bot token for RAFF AUTH",
+      "description": "Bot token for RAFF AUTH (test MTU0NTQx...)",
       "env_variable": "DISCORD_TOKEN",
       "default_value": "",
       "user_viewable": false,
@@ -49,8 +49,28 @@
       "field_type": "text"
     },
     {
+      "name": "MongoDB URI",
+      "description": "MongoDB 7 URI (Atlas) for all data — e.g. mongodb+srv://...",
+      "env_variable": "MONGODB_URI",
+      "default_value": "mongodb+srv://e4ln:orQQ8mcYrQlkxpy1@raff-auth.dulopav.mongodb.net/?appName=RAFF-AUTH",
+      "user_viewable": false,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Owner IDs",
+      "description": "Comma Discord IDs of project owners (full access, set client limits/premium)",
+      "env_variable": "OWNER_IDS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "string",
+      "field_type": "text"
+    },
+    {
       "name": "Secret Key",
-      "description": "JWT secret (generate random 64 chars)",
+      "description": "JWT secret (64 chars)",
       "env_variable": "SECRET_KEY",
       "default_value": "change-me-64-chars",
       "user_viewable": false,

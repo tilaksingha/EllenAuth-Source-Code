@@ -8,13 +8,13 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from config import settings
-from api.database import init_db
+from api.mongo import init_mongo
 from api.routes import seller, customer
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await init_db()
-    print(f"[RAFF AUTH] DB {settings.database_url} ready | Bot {settings.discord_token[:8]}... | v1.0")
+    await init_mongo()
+    print(f"[RAFF AUTH] Mongo {'enabled' if settings.is_mongo else 'SQLite fallback'} | Bot {settings.discord_token[:8]}... | v2.1")
     yield
 
 app = FastAPI(title="RAFF AUTH API", description="Self-hosted KeyAuth alternative — Discord-managed. Application: name/ownerid/secret/version. Key: RAFF-XXXX...", version="2.0.0", lifespan=lifespan)
