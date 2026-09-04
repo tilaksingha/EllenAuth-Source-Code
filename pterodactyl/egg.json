@@ -1,0 +1,62 @@
+{
+  "_comment": "Pterodactyl Egg for RAFF AUTH - Python (API + Discord Bot)",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-09-04",
+  "name": "RAFF AUTH",
+  "author": "tilaksingha@github.com",
+  "description": "Custom auth system for C#, C++, Python, Java, Web. FastAPI + discord.py. Inspired by KeyAuth.",
+  "features": null,
+  "docker_images": {
+    "python:3.12-slim": "ghcr.io/pterodactyl/yolks:python_3.12"
+  },
+  "file_denylist": [],
+  "startup": "bash pterodactyl/start.sh",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"Application startup complete\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\napt update\napt install -y python3 python3-pip\npip install -r requirements.txt\necho \"Install complete\"",
+      "container": "ghcr.io/pterodactyl/installers:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "API Port",
+      "description": "Port for FastAPI (pterodactyl allocation)",
+      "env_variable": "API_PORT",
+      "default_value": "8000",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Discord Token",
+      "description": "Bot token for RAFF AUTH",
+      "env_variable": "DISCORD_TOKEN",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Secret Key",
+      "description": "JWT secret (generate random 64 chars)",
+      "env_variable": "SECRET_KEY",
+      "default_value": "change-me-64-chars",
+      "user_viewable": false,
+      "user_editable": true,
+      "rules": "required|string",
+      "field_type": "text"
+    }
+  ]
+}
