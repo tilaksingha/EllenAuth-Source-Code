@@ -1,149 +1,106 @@
-# RAFF AUTH 🔐
+# RAFF AUTH 🔐 — Self-Hosted KeyAuth via Discord
 
-**Brand-grade custom authentication system** — inspired by **KeyAuth** — for one brand to create, manage, and validate auth keys across all their clients via API.
+**Own your KeyAuth.** Discord bot–managed auth for one brand to mint keys and auth clients via API. No fees, full DB access, private data.
 
-> Bot: **RAFF AUTH** | Target: **Python** | Hosting: **Pterodactyl** | Repo: [tilaksingha/RAFF_AUTH](https://github.com/tilaksingha/RAFF_AUTH)
+Bot **RAFF AUTH** `1545410426588897401` • Python • Pterodactyl • Repo `tilaksingha/RAFF_AUTH` — built from scratch, KeyAuth-inspired.
 
----
+## Spec (you asked)
+Two things only per spec:
+1. **Application** — `app name`, `ownerid` (Discord ID), `secret` (64-hex), `app version`
+2. **Login Credential (Key)** — `RAFF-XXXX-XXXX-XXXX-XXXX` (level, expiry, HWID, status)
 
-## ✨ Features
+Optional but included: `User` (user/pass linked to a Key), `Session`, `Var`, `Blacklist`.
 
-- **Multi-language SDKs**: `C#`, `C++`, `Python`, `Java`, `Web (JS/fetch)` → same API
-- **Multi-target**: `Windows EXE`, `Class Library (DLL)`, `Web (internet + localhost)`
-- **Discord Bot Management**: Create apps, generate keys, ban/reset HWID, manage users/vars — no dashboard needed
-- **Seller vs Customer API** separation (like KeyAuth)
-- **HWID lock**, **IP blacklist**, **sessions**, **expiry**, **levels**, **remote variables** (kill-switch)
-- **Pterodactyl-ready**: Dockerfile + `egg.json` + `start.sh`
+## KeyAuth vs RAFF
+| | KeyAuth | RAFF AUTH |
+|---|---:|---|
+| Seller panel | website | Discord slash commands (ephemeral) |
+| `KeyAuthApp(name, ownerid, secret, version)` | `https://keyauth.win/api/1.2/?type=init` | `POST /api/v1/{name}/init {secret,version}` + `X-Owner-Id`/`X-App-Secret` |
+| `license(key)` | `type=license` | `POST /api/v1/{name}/license {key,hwid,version}` |
+| Hosting | third-party | your Pterodactyl/Docker, `sqlite` file `raff_auth.db` |
 
-## 🏗️ Architecture
+Research detail: `RESEARCH.md`.
 
-```
-Discord Bot (discord.py) ─┐
-                           ├─► SQLite (aiosqlite) / Postgres ◄─┐
-FastAPI (seller+customer) ─┘                                     │
-                                                                 │
-Clients: C# / C++ / Python / Java / Web ──► FastAPI Customer API ─┘
-```
-
-- `api/` — FastAPI + SQLAlchemy async
-- `bot/` — discord.py slash commands
-- `clients/` — SDKs per language
-- `common/` — crypto helpers
-- `pterodactyl/` — hosting
-
-## 🚀 Quick Start (Local)
-
+## Quick Start
 ```bash
-git clone https://github.com/tilaksingha/RAFF_AUTH
-cd RAFF_AUTH
-python -m venv .venv && .venv\Scripts\activate  # Windows
+git clone https://github.com/tilaksingha/RAFF_AUTH && cd RAFF_AUTH
 pip install -r requirements.txt
-copy .env.example .env  # edit DISCORD_TOKEN, SECRET_KEY
-# Run API + Bot together:
-python main.py
-# Or separately:
+cp .env.example .env  # set DISCORD_TOKEN (test: MTU0NTQxMDQyNjU4ODg5NzQwMQ.GwZsZE...) + SECRET_KEY
+python main.py          # API + Bot together
+# or
 uvicorn api.main:app --reload --port 8000
 python -m bot.main
 ```
+Docs: `http://localhost:8000/docs`
 
-API docs: `http://localhost:8000/docs`
+## Discord Bot Setup
+1. Invite bot 1545410426588897401 with `bot` + `applications.commands` + `Message Content`.
+2. Token in `.env` `DISCORD_TOKEN=` (never commit test token; `.env` is gitignored).
+3. Restart → `/help`
 
-## 🤖 Discord Bot Setup
+**Commands**
+- Apps (spec 4): `/app-create name version` → shows `secret` + `ownerid` once, `/app-list`, `/app-info`, `/app-delete`, `/app-regen-secret`
+- Keys (login credential): `/key-create app_name amount duration_days level note`, `/key-list`, `/key-info`, `/key-ban`, `/key-unban`, `/key-delete`, `/key-reset-hwid`
+- Ops: `/stats`, `/user-list|ban|unban`, `/var-set|list` (vars = remote kill-switch)
 
-1. https://discord.com/developers → New Application → Bot → Enable **Message Content Intent** + **Server Members**
-2. OAuth2 → URL Generator: `bot` + `applications.commands` → invite
-3. Copy token → `.env` → `DISCORD_TOKEN=...`
-4. Restart → slash commands auto-sync (`/help` to see all)
+Each app: `name`, `ownerid`=your Discord ID, `secret`, `version` — exactly spec.
 
-### Bot Commands
+## API (KeyAuth-style)
 
-| Category | Commands |
-|---|---|
-| Apps | `/app-create` `/app-list` `/app-info` `/app-delete` `/app-regen-secret` |
-| Keys | `/key-create` `/key-list` `/key-info` `/key-ban` `/key-unban` `/key-delete` `/key-reset-hwid` |
-| Users | `/user-list` `/user-ban` `/user-unban` `/stats` |
-| Vars | `/var-set` `/var-list` |
-| Help | `/help` |
-
-Each app gets: `secret` (SDK) + `seller_key` (seller API header `X-Seller-Key`)
-
-## 🔌 API Overview
-
-### Customer (SDK) — `X-App-Secret` header optional but recommended
-
+**Seller** `X-Seller-Key` (per app) [+ `X-App-Name` if multi-app]
 ```
-POST /api/v1/{app_name}/init       {version, secret}
-POST /api/v1/{app_name}/license    {key, hwid, version} → session_token
-POST /api/v1/{app_name}/register   {username, password, key, hwid}
-POST /api/v1/{app_name}/login      {username, password, hwid}
-POST /api/v1/{app_name}/var        {var_id, session_token}
-POST /api/v1/{app_name}/session/validate {session_token}
+POST /api/v1/seller/apps/create-with-owner?owner_id={discordId} {name, version}
+POST /api/v1/seller/keys/create {amount, level, duration_days}
+GET  /api/v1/seller/keys  POST /api/v1/seller/keys/ban|unban|delete|reset-hwid
 ```
 
-### Seller (Discord / private) — header `X-Seller-Key` + `X-App-Name`
-
+**Customer** `X-App-Secret` + `X-Owner-Id`
 ```
-POST /api/v1/seller/apps/create-with-owner?owner_id=...
-GET  /api/v1/seller/apps
-POST /api/v1/seller/keys/create    {amount, level, duration_days}
-GET  /api/v1/seller/keys
-POST /api/v1/seller/keys/ban|unban|delete|reset-hwid
-GET  /api/v1/seller/users
-POST /api/v1/seller/vars/set       {var_id, value, authed}
+POST /api/v1/{name}/init        {secret, version}
+POST /api/v1/{name}/license     {key, hwid, version} -> {session_token}
+POST /api/v1/{name}/var         {var_id, session_token}
+POST /api/v1/{name}/session/validate {session_token}
 ```
 
-## 💻 SDK Usage
+All SDKs use: `RaffAuth(name, ownerid, secret, version, api_url)` — spec 4 + host.
 
-### Python (EXE / DLL via import / Web backend)
+## SDK Matrix (examples for each target)
+
+### Python
+- **EXE** `clients/python/examples/exe_main.py` — `RaffAuth(name, ownerid, secret, version)` → `init()` → `license(key)` → block if fail. Build `pyinstaller --onefile exe_main.py`.
+- **DLL** `clients/python/examples/dll_usage.py` — `import dll_usage; dll_usage.authenticate(key)` — host C# via `pythonnet`.
+- **Web** see `web/examples/localhost.html` (direct) or Flask/Django calling SDK server-side.
+
+### C#
+- **EXE** `clients/csharp/examples/ExeProgram.cs` — `new RaffAuth(name, ownerid, secret, version, apiUrl)` → `await Init()` → `await License(key)`.
+- **DLL** `clients/csharp/examples/DllLibrary.cs` — `Class Library` exposing `RaffAuthDll.Authenticate(key)` via `[DllImport]`.
+- **Web** ASP.NET `HttpClient` same SDK or Blazor via backend.
+
+### C++
+- **EXE** `clients/cpp/examples/exe_main.cpp` — `RaffAuth(name,ownerid,secret,version,url)` → `init()` → `license(key)`.
+- **DLL** `clients/cpp/examples/dll_main.cpp` — `g++ -shared` → `Raff_Init` + `Raff_Authenticate` + `Raff_Validate` (`__declspec(dllexport)`).
+- Header-only `clients/cpp/raff_auth.hpp` (libcurl + nlohmann/json).
+
+### Web (localhost & websites)
+- **localhost** `web/examples/localhost.html` — `fetch` with `X-App-Secret`/`X-Owner-Id` (CORS `*` dev).
+- **websites** `web/examples/website_proxy.js` (Express) + `web_integration.md` (PHP/cURL) — proxy to keep `secret` server-side.
+
 ```python
-from clients.python.raff_auth import RaffAuth
-auth = RaffAuth("MyApp", secret="...", version="1.0", api_url="http://localhost:8000")
+# Python one-liner (all langs same idea)
+from raff_auth import RaffAuth
+auth = RaffAuth(name="MyApp", ownerid="123...", secret="64hex...", version="1.0", api_url="http://localhost:8000")
 auth.init()
-auth.license("RAFF-XXXX-XXXX-XXXX-XXXX")
-print(auth.validate_session())
+auth.license("RAFF-ABCD-EFGH-IJKL-MNOP")
 ```
 
-### C# (EXE / DLL)
-```csharp
-var auth = new RaffAuth("MyApp", "secret", "1.0", "http://localhost:8000");
-await auth.Init();
-await auth.License("RAFF-XXXX-XXXX-XXXX-XXXX");
-```
+## Pterodactyl
+Panel → Import `pterodactyl/egg.json` → set `DISCORD_TOKEN`, `SECRET_KEY`, `API_PORT` → Startup `bash pterodactyl/start.sh` (egg default). Or `docker-compose up --build`.
 
-### C++ (EXE / DLL)
-```cpp
-RaffAuth::RaffAuth auth("MyApp", "secret", "1.0", "http://localhost:8000");
-auth.init();
-auth.license("RAFF-XXXX-XXXX-XXXX-XXXX");
-```
-
-### Java (JAR / Desktop / Spring)
-```java
-RaffAuth auth = new RaffAuth("MyApp", "secret", "1.0", "http://localhost:8000");
-auth.init();
-auth.license("RAFF-XXXX-XXXX-XXXX-XXXX");
-```
-
-### Web (Internet & Localhost)
-See `web/examples/localhost.html` — `fetch` to Customer API. For **internet** production, proxy via backend to hide `secret`.
-
-## 🦖 Pterodactyl Hosting
-
-1. Panel → Create Egg → Import `pterodactyl/egg.json`
-2. Set `DISCORD_TOKEN`, `SECRET_KEY`, `API_PORT`
-3. Startup: `bash pterodactyl/start.sh` (egg default)
-4. Or Docker: `docker-compose up --build`
-
-## 🔒 Security Notes
-
-- HTTPS in production (reverse proxy / Cloudflare)
-- Keep `seller_key` server-side only; `secret` can be in client but obfuscate in EXE (use obfuscator)
-- HWID is SHA256 hashed; for stronger, bind `CPU ID + Disk Serial` (see `GetHWID()` per SDK)
-- Vars with `authed=true` require valid `session_token`
-
-## 📄 License
-
-Private brand auth — adapt as needed. Inspired by KeyAuth.
+## Security
+- HTTPS in prod, `CORS_ORIGINS=https://yourdomain.com`
+- `seller_key` never in client; `secret` obfuscate in EXE (C# ConfuserEx, C++ strip, Python PyArmor)
+- HWID = SHA256 bound on first use if `hwid_lock`
+- `raff_auth.db` is your private data — backup it, not KeyAuth's cloud.
 
 ---
-**RAFF AUTH** — One auth to rule them all.
+Built from scratch per your spec — one brand, full privilege, zero KeyAuth bill.

@@ -1,5 +1,8 @@
 """
-RAFF AUTH - SQLAlchemy Models
+RAFF AUTH — Models (from scratch, KeyAuth-inspired, Discord-owned)
+Spec: Exactly two core entities required — Application & Login Credential (Key).
+Application params per spec: app name, ownerid, secret, app version (plus internal id/created_at).
+Keyauth addition: seller_key (internal, for seller API) and hwid_lock/enabled for flexibility.
 """
 import uuid
 from datetime import datetime, timezone
@@ -7,52 +10,47 @@ from sqlalchemy import String, Boolean, DateTime, Integer, ForeignKey, Text, Ind
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from api.database import Base
 
-
 def utcnow():
     return datetime.now(timezone.utc)
 
-
 class Application(Base):
     __tablename__ = "applications"
+    # Internal
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    name: Mapped[str] = mapped_column(String(64), nullable=False)
-    owner_id: Mapped[str] = mapped_column(String(32), nullable=False)  # discord user id
-    secret: Mapped[str] = mapped_column(String(128), nullable=False)  # client secret
-    seller_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")
+    # Spec-required four
+    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)  # app name
+    owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # Discord ownerid
+    secret: Mapped[str] = mapped_column(String(128), nullable=False)  # app secret
+    version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")  # app version
+    # Extra (not in spec but useful, not exposed as required param)
+    seller_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)  # seller API token
     hwid_lock: Mapped[bool] = mapped_column(Boolean, default=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Optional: variables / custom vars stored as JSON string
-    # For extensibility, separate table Vars
 
     licenses: Mapped[list["License"]] = relationship(back_populates="app", cascade="all, delete-orphan")
     users: Mapped[list["User"]] = relationship(back_populates="app", cascade="all, delete-orphan")
     variables: Mapped[list["AppVariable"]] = relationship(back_populates="app", cascade="all, delete-orphan")
 
-    __table_args__ = (
-        Index("idx_app_name_owner", "name", "owner_id", unique=True),
-    )
-
+    __table_args__ = (Index("idx_app_name_owner", "name", "owner_id", unique=True),)
 
 class License(Base):
+    """Login Credential (Key) — the second required entity."""
     __tablename__ = "licenses"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)  # RAFF-XXXX-...
     app_id: Mapped[str] = mapped_column(String(36), ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
     level: Mapped[int] = mapped_column(Integer, default=1)
     duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)  # None = lifetime
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    hwid: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="active")  # active, banned, expired
+    hwid: Mapped[str | None] = mapped_column(String(128), nullable=True)  # bound on first use
+    status: Mapped[str] = mapped_column(String(16), default="active")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     uses: Mapped[int] = mapped_column(Integer, default=0)
-
     app: Mapped["Application"] = relationship(back_populates="licenses")
-
 
 class User(Base):
     __tablename__ = "users"
@@ -67,13 +65,8 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
-
     app: Mapped["Application"] = relationship(back_populates="users")
-
-    __table_args__ = (
-        Index("idx_user_app_username", "app_id", "username", unique=True),
-    )
-
+    __table_args__ = (Index("idx_user_app_username", "app_id", "username", unique=True),)
 
 class Session(Base):
     __tablename__ = "sessions"
@@ -88,21 +81,15 @@ class Session(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-
 class AppVariable(Base):
     __tablename__ = "app_variables"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     app_id: Mapped[str] = mapped_column(String(36), ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
-    var_id: Mapped[str] = mapped_column(String(64), nullable=False)  # user-defined id
+    var_id: Mapped[str] = mapped_column(String(64), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)
-    authed: Mapped[bool] = mapped_column(Boolean, default=False)  # requires auth to fetch?
-
+    authed: Mapped[bool] = mapped_column(Boolean, default=False)
     app: Mapped["Application"] = relationship(back_populates="variables")
-
-    __table_args__ = (
-        Index("idx_var_app_varid", "app_id", "var_id", unique=True),
-    )
-
+    __table_args__ = (Index("idx_var_app_varid", "app_id", "var_id", unique=True),)
 
 class Blacklist(Base):
     __tablename__ = "blacklists"

@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>RAFF AUTH — Website (direct, not recommended)</title></head>
+<body>
+<p>Direct browser fetch exposes secret — use only if you accept risk or for localhost testing. For internet, prefer <code>website_proxy.js</code>.</p>
+<script>
+// Direct (exposes secret in DevTools):
+// const NAME="MyApp", OWNERID="...", SECRET="...", VERSION="1.0", API="https://api.yourdomain.com";
+// await fetch(`${API}/api/v1/${NAME}/license`, {
+//   method:'POST',
+//   headers:{'Content-Type':'application/json','X-App-Secret':SECRET,'X-Owner-Id':OWNERID},
+//   body: JSON.stringify({key:'RAFF-XXXX', hwid: 'browser-fingerprint', version:VERSION})
+// });
+</script>
+</body>
+</html>

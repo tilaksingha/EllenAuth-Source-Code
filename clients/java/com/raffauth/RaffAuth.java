@@ -1,11 +1,9 @@
 /*
- * RAFF AUTH - Java Client SDK
- * Supports: Desktop (EXE via jpackage), Library (JAR), Web (Spring localhost)
- * Dependencies: com.google.code.gson:gson or org.json, Java 11+ HttpClient
- * Maven: <dependency><groupId>com.google.code.gson</groupId><artifactId>gson</artifactId><version>2.10.1</version></dependency>
+ * RAFF AUTH — Java SDK (rewritten, KeyAuth-style)
+ * Spec: new RaffAuth(name, ownerid, secret, version, apiUrl)
+ * Targets: desktop exe (jpackage), library JAR, Spring web
  */
 package com.raffauth;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -13,169 +11,45 @@ import java.net.http.HttpResponse;
 import java.security.MessageDigest;
 import java.time.Duration;
 import com.google.gson.*;
-
 public class RaffAuth {
-    private final String appName;
-    private final String secret;
-    private final String version;
-    private final String apiUrl;
-    private final HttpClient http;
-    private final Gson gson = new Gson();
-    private String sessionToken;
-    private boolean initialized = false;
-
-    public static class RaffAuthException extends Exception {
-        public RaffAuthException(String msg) { super(msg); }
+    private final String name, ownerid, secret, version, apiUrl;
+    private final HttpClient http; private final Gson gson=new Gson();
+    private String sessionToken; boolean inited=false;
+    public static class RaffAuthException extends Exception { public RaffAuthException(String m){super(m);} }
+    public RaffAuth(String name,String ownerid,String secret,String version,String apiUrl){
+        this.name=name; this.ownerid=ownerid; this.secret=secret; this.version=version!=null?version:"1.0"; this.apiUrl=apiUrl!=null?apiUrl.replaceAll("/$",""):"http://localhost:8000";
+        this.http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     }
-
-    public RaffAuth(String appName, String secret, String version, String apiUrl) {
-        this.appName = appName;
-        this.secret = secret;
-        this.version = version != null ? version : "1.0";
-        this.apiUrl = apiUrl != null ? apiUrl.replaceAll("/$", "") : "http://localhost:8000";
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    public RaffAuth(String name,String ownerid,String secret){ this(name,ownerid,secret,"1.0","http://localhost:8000"); }
+    public static String getHWID(){
+        try{ String raw=System.getProperty("user.name")+System.getProperty("os.name")+Runtime.getRuntime().availableProcessors();
+            MessageDigest md=MessageDigest.getInstance("SHA-256"); byte[] h=md.digest(raw.getBytes()); StringBuilder sb=new StringBuilder(); for(int i=0;i<16;i++) sb.append(String.format("%02x",h[i])); return sb.toString(); }catch(Exception e){ return "unknown-hwid"; }
     }
-
-    public RaffAuth(String appName, String secret) {
-        this(appName, secret, "1.0", "http://localhost:8000");
+    private JsonObject post(String ep, JsonObject p) throws Exception{
+        String url=apiUrl+ep; HttpRequest.Builder b=HttpRequest.newBuilder().uri(URI.create(url)).header("Content-Type","application/json").timeout(Duration.ofSeconds(10)).POST(HttpRequest.BodyPublishers.ofString(gson.toJson(p)));
+        if(secret!=null&&!secret.isEmpty()) b.header("X-App-Secret",secret);
+        if(ownerid!=null&&!ownerid.isEmpty()) b.header("X-Owner-Id",ownerid);
+        HttpResponse<String> r=http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+        JsonObject j; try{ j=JsonParser.parseString(r.body()).getAsJsonObject(); }catch(Exception e){ throw new RaffAuthException("Invalid JSON: "+r.body()); }
+        if(r.statusCode()>=400){ String m=j.has("detail")?j.get("detail").getAsString():j.has("message")?j.get("message").getAsString():r.body(); throw new RaffAuthException(m); }
+        return j;
     }
-
-    public static String getHWID() {
-        try {
-            String raw = System.getProperty("user.name") + System.getProperty("os.name") + System.getProperty("os.arch") + Runtime.getRuntime().availableProcessors();
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(raw.getBytes());
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < 16; i++) sb.append(String.format("%02x", hash[i]));
-            return sb.toString();
-        } catch (Exception e) {
-            return "unknown-hwid";
-        }
+    public boolean init() throws RaffAuthException{
+        try{ JsonObject p=new JsonObject(); p.addProperty("version",version); p.addProperty("secret",secret);
+            JsonObject r=post("/api/v1/"+name+"/init",p); if(r.has("success")&&r.get("success").getAsBoolean()){ inited=true; return true; } throw new RaffAuthException(r.has("message")?r.get("message").getAsString():"Init failed");
+        }catch(RaffAuthException e){ throw e; }catch(Exception e){ throw new RaffAuthException("Init net: "+e.getMessage()); }
     }
-
-    private JsonObject post(String endpoint, JsonObject payload) throws Exception {
-        String url = apiUrl + endpoint;
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(10))
-                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(payload)));
-        if (secret != null && !secret.isEmpty()) builder.header("X-App-Secret", secret);
-        HttpRequest req = builder.build();
-        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
-        JsonObject json;
-        try {
-            json = JsonParser.parseString(res.body()).getAsJsonObject();
-        } catch (Exception e) {
-            throw new RaffAuthException("Invalid JSON: " + res.body());
-        }
-        if (res.statusCode() >= 400) {
-            String msg = json.has("detail") ? json.get("detail").getAsString() : json.has("message") ? json.get("message").getAsString() : res.body();
-            throw new RaffAuthException(msg);
-        }
-        return json;
+    public JsonObject license(String key) throws RaffAuthException { return license(key,getHWID()); }
+    public JsonObject license(String key,String hwid) throws RaffAuthException{
+        try{ JsonObject p=new JsonObject(); p.addProperty("key",key); p.addProperty("hwid",hwid); p.addProperty("version",version);
+            JsonObject r=post("/api/v1/"+name+"/license",p); if(r.has("success")&&r.get("success").getAsBoolean()){ if(r.has("session_token")) sessionToken=r.get("session_token").getAsString(); return r; } throw new RaffAuthException(r.has("message")?r.get("message").getAsString():"License failed");
+        }catch(RaffAuthException e){ throw e; }catch(Exception e){ throw new RaffAuthException("License: "+e.getMessage()); }
     }
-
-    public boolean init() throws RaffAuthException {
-        try {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("version", version);
-            payload.addProperty("secret", secret);
-            JsonObject res = post("/api/v1/" + appName + "/init", payload);
-            if (res.has("success") && res.get("success").getAsBoolean()) {
-                initialized = true;
-                return true;
-            }
-            throw new RaffAuthException(res.has("message") ? res.get("message").getAsString() : "Init failed");
-        } catch (RaffAuthException e) { throw e; }
-        catch (Exception e) { throw new RaffAuthException("Init network error: " + e.getMessage()); }
+    public String var(String varId) throws RaffAuthException{
+        try{ JsonObject p=new JsonObject(); p.addProperty("var_id",varId); if(sessionToken!=null) p.addProperty("session_token",sessionToken);
+            JsonObject r=post("/api/v1/"+name+"/var",p); if(r.has("success")&&r.get("success").getAsBoolean()) return r.getAsJsonObject("data").get("value").getAsString(); throw new RaffAuthException(r.has("message")?r.get("message").getAsString():"Var failed");
+        }catch(RaffAuthException e){ throw e; }catch(Exception e){ throw new RaffAuthException("Var: "+e.getMessage()); }
     }
-
-    public JsonObject license(String key) throws RaffAuthException {
-        return license(key, getHWID());
-    }
-
-    public JsonObject license(String key, String hwid) throws RaffAuthException {
-        try {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("key", key);
-            payload.addProperty("hwid", hwid);
-            payload.addProperty("version", version);
-            JsonObject res = post("/api/v1/" + appName + "/license", payload);
-            if (res.has("success") && res.get("success").getAsBoolean()) {
-                if (res.has("session_token")) sessionToken = res.get("session_token").getAsString();
-                return res;
-            }
-            throw new RaffAuthException(res.has("message") ? res.get("message").getAsString() : "License failed");
-        } catch (RaffAuthException e) { throw e; }
-        catch (Exception e) { throw new RaffAuthException("License error: " + e.getMessage()); }
-    }
-
-    public JsonObject login(String username, String password) throws RaffAuthException {
-        return login(username, password, getHWID());
-    }
-
-    public JsonObject login(String username, String password, String hwid) throws RaffAuthException {
-        try {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("username", username);
-            payload.addProperty("password", password);
-            payload.addProperty("hwid", hwid);
-            JsonObject res = post("/api/v1/" + appName + "/login", payload);
-            if (res.has("success") && res.get("success").getAsBoolean()) {
-                if (res.has("session_token")) sessionToken = res.get("session_token").getAsString();
-                return res;
-            }
-            throw new RaffAuthException(res.has("message") ? res.get("message").getAsString() : "Login failed");
-        } catch (RaffAuthException e) { throw e; }
-        catch (Exception e) { throw new RaffAuthException("Login error: " + e.getMessage()); }
-    }
-
-    public JsonObject register(String username, String password, String key) throws RaffAuthException {
-        return register(username, password, key, getHWID());
-    }
-
-    public JsonObject register(String username, String password, String key, String hwid) throws RaffAuthException {
-        try {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("username", username);
-            payload.addProperty("password", password);
-            payload.addProperty("key", key);
-            payload.addProperty("hwid", hwid);
-            JsonObject res = post("/api/v1/" + appName + "/register", payload);
-            if (res.has("success") && res.get("success").getAsBoolean()) {
-                if (res.has("session_token")) sessionToken = res.get("session_token").getAsString();
-                return res;
-            }
-            throw new RaffAuthException(res.has("message") ? res.get("message").getAsString() : "Register failed");
-        } catch (RaffAuthException e) { throw e; }
-        catch (Exception e) { throw new RaffAuthException("Register error: " + e.getMessage()); }
-    }
-
-    public String var(String varId) throws RaffAuthException {
-        try {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("var_id", varId);
-            if (sessionToken != null) payload.addProperty("session_token", sessionToken);
-            JsonObject res = post("/api/v1/" + appName + "/var", payload);
-            if (res.has("success") && res.get("success").getAsBoolean()) {
-                return res.getAsJsonObject("data").get("value").getAsString();
-            }
-            throw new RaffAuthException(res.has("message") ? res.get("message").getAsString() : "Var failed");
-        } catch (RaffAuthException e) { throw e; }
-        catch (Exception e) { throw new RaffAuthException("Var error: " + e.getMessage()); }
-    }
-
-    public boolean validateSession() {
-        if (sessionToken == null) return false;
-        try {
-            JsonObject payload = new JsonObject();
-            payload.addProperty("session_token", sessionToken);
-            JsonObject res = post("/api/v1/" + appName + "/session/validate", payload);
-            return res.has("success") && res.get("success").getAsBoolean();
-        } catch (Exception e) { return false; }
-    }
-
-    public String getSessionToken() { return sessionToken; }
-    public boolean isInitialized() { return initialized; }
+    public boolean validate(){ if(sessionToken==null) return false; try{ JsonObject p=new JsonObject(); p.addProperty("session_token",sessionToken); JsonObject r=post("/api/v1/"+name+"/session/validate",p); return r.has("success")&&r.get("success").getAsBoolean(); }catch(Exception e){ return false; } }
+    public String getSessionToken(){ return sessionToken; }
 }
