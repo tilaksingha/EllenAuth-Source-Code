@@ -1,19 +1,18 @@
 """
-RAFF AUTH - Combined entrypoint (for Pterodactyl: runs API + Bot concurrently)
-Usage: python main.py
+RAFF AUTH — Combined entrypoint for Pterodactyl (API + Bot concurrently) with aesthetic console
 """
-import asyncio
-import threading
+import asyncio, threading, time, sys
 import uvicorn
 from config import settings
+from common.console import print_banner, print_startup_start, print_panel, WHITE, RESET, GRAY, GREEN, CYAN, BRAND_NEON, IS_WIN
 
 def run_api():
-    uvicorn.run("api.main:app", host=settings.api_host, port=settings.api_port, log_level="info")
+    # uvicorn log level info, but our lifespan already prints panel
+    uvicorn.run("api.main:app", host=settings.api_host, port=settings.api_port, log_level="warning")
 
 async def run_bot():
     if not settings.discord_token:
-        print("[RAFF AUTH] DISCORD_TOKEN not set - bot disabled, API only")
-        # keep alive
+        # No bot, just keep API alive
         while True:
             await asyncio.sleep(3600)
     from bot.main import bot
@@ -21,11 +20,19 @@ async def run_bot():
         await bot.start(settings.discord_token)
 
 if __name__ == "__main__":
-    # Run API in thread, bot in asyncio
-    t = threading.Thread(target=run_api, daemon=True)
+    print_banner()
+    print_startup_start()
+    # Start API thread
+    t = threading.Thread(target=run_api, daemon=True, name="RAFF-API")
     t.start()
-    print(f"[RAFF AUTH] API starting at http://{settings.api_host}:{settings.api_port}")
+    # Give API a sec to print its panel (lifespan will print)
+    time.sleep(1.2)
+    # Panel already printed by API lifespan & bot setup_hook, but show combined hint
+    print(f"{WHITE}  Starting combined services...{RESET}")
+    dot = "*" if IS_WIN else "●"
+    print(f"{GRAY}  API thread {GREEN}{dot} running{RESET}  {CYAN}{settings.api_host}:{settings.api_port}{RESET}  {GRAY}|  Bot {BRAND_NEON}{dot} connecting{RESET}{GRAY}...{RESET}\n")
     try:
         asyncio.run(run_bot())
     except KeyboardInterrupt:
-        print("Shutting down...")
+        print(f"\n{GRAY}  Shutting down...{RESET}")
+        sys.exit(0)
