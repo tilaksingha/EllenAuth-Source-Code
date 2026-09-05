@@ -34,7 +34,12 @@ class KeysCog(commands.Cog):
             return
         keys = await create_licenses(app_name, client["ownerid"], amount, level, duration_days, note, created_by_discord=str(interaction.user.id))
         e = success_embed("Keys Created", f"{len(keys)} key(s) for `{app_name}`")
-        e.add_field(name=f"Keys ({len(keys)})", value="\n".join(f"`{k['key'][:10]}...`" for k in keys[:10]), inline=False)
+        # Show FULL keys (ephemeral, only user sees — needed to share)
+        full_list = "\n".join(f"`{k['key']}`" for k in keys[:15])
+        # Discord field limit 1024 — for large amounts, paginate
+        if len(keys) > 15:
+            full_list += f"\n*+{len(keys)-15} more — use `/key-list` to see all*"
+        e.add_field(name=f"Keys ({len(keys)}) — full, copy to share", value=full_list, inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
         clog_success(f"Keys {len(keys)} for {app_name} by {interaction.user.id}")
         await log_license("Key Create", str(interaction.user.id), app_name, f"{len(keys)} keys", f"amount {amount} level {level} duration {duration_days}")
