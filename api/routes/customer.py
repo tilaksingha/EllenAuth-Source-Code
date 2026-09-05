@@ -12,6 +12,8 @@ from api.helpers import (
 )
 from api.mongo import init_mongo
 import secrets
+from common.webhook import log_auth, log_admin
+from common.console import info as clog_info, success as clog_success, warn as clog_warn
 
 router = APIRouter(prefix="/api/v1", tags=["customer"])
 
@@ -50,9 +52,16 @@ async def init_app(app_name: str, payload: dict, request: Request, x_owner_id: s
     ownerid = payload.get("ownerid") or x_owner_id
     version = payload.get("version") or payload.get("ver")
     if not version: raise HTTPException(status_code=400, detail="version required")
-    app = await resolve_app(app_name, ownerid, secret)
+    try:
+        app = await resolve_app(app_name, ownerid, secret)
+    except HTTPException as e:
+        await log_auth("Init Failed", ownerid or "unknown", app_name, f"version {version} err {e.detail}", success_flag=False)
+        raise
     if version != app.get("version"):
+        await log_auth("Init Version Mismatch", ownerid or app.get("ownerid",""), app_name, f"server {app.get('version')} client {version}", success_flag=False)
         return {"success": False, "message": f"Version mismatch. Server {app.get('version')} Client {version}", "data": {"server_version": app.get("version")}}
+    clog_success(f"Init {app_name} ownerid {ownerid} version {version} ip {request.client.host if request.client else ''}")
+    await log_auth("Init", ownerid or app.get("ownerid",""), app_name, f"version {version}", success_flag=True)
     return {"success": True, "message": "Application initialized", "data": {"app": app["name"], "ownerid": app["ownerid"], "version": app["version"], "hwid_lock": app.get("hwid_lock"), "init_token": secrets.token_urlsafe(32)}}
 
 @router.post("/{app_name}/license")
@@ -73,26 +82,32 @@ async def license_auth(app_name: str, payload: dict, request: Request, x_owner_i
     if await is_blacklisted_mongo(app_name, app["ownerid"], hwid, ip):
         raise HTTPException(status_code=403, detail="HWID or IP blacklisted")
     lic = await get_license_for_app(key, app_name, app["ownerid"])
-    if not lic: raise HTTPException(status_code=404, detail="License not found for this app/ownerid")
+    if not lic:
+        await log_auth("License Failed", ownerid or app["ownerid"], app_name, "not found", success_flag=False)
+        raise HTTPException(status_code=404, detail="License not found for this app/ownerid")
     if lic.get("status") in ("banned", "paused"):
+        await log_auth("License Blocked", ownerid or app["ownerid"], app_name, f"status {lic.get('status')}", success_flag=False)
         raise HTTPException(status_code=403, detail=f"License {lic.get('status')}")
     if is_expired(lic.get("expires_at")):
         await update_license(key, ownerid=app["ownerid"], app_name=app_name, status="expired")
+        await log_auth("License Expired", ownerid or app["ownerid"], app_name, "", success_flag=False)
         raise HTTPException(status_code=403, detail="License expired")
     # HWID lock: first use binds, else must match (exact SID string)
     if app.get("hwid_lock"):
         if not lic.get("hwid"):
             await update_license(key, ownerid=app["ownerid"], app_name=app_name, hwid=hwid)
             lic["hwid"] = hwid
+            clog_info(f"HWID bound {key[:10]}... -> {hwid[:14]}...")
         elif lic.get("hwid") != hwid:
+            await log_auth("HWID Mismatch", ownerid or app["ownerid"], app_name, f"expected {lic.get('hwid')[:12]}...", success_flag=False)
             raise HTTPException(status_code=403, detail=f"HWID mismatch. Expected SID {lic.get('hwid')[:12]}...")
     # uses + session
     await update_license(key, ownerid=app["ownerid"], app_name=app_name, uses=(lic.get("uses",0)+1), last_login=datetime.now(timezone.utc))
     token = secrets.token_urlsafe(48)
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_expire_minutes)
-    # Create session via helpers (handles both backends)
     await create_session(app_name, app["ownerid"], app.get("id") or app.get("_id"), license_key=key, license_id=lic.get("id") or lic.get("_id"), hwid=hwid, ip=ip, token=token)
-    # For consistency, we already set expires via helper; but we need to return correct expires
+    clog_success(f"License ok {app_name} key {key[:10]}... hwid {hwid[:14]}...")
+    await log_auth("License Success", ownerid or app["ownerid"], app_name, f"key {key[:10]}... level {lic.get('level')}")
     return {"success": True, "message": "License validated", "session_token": token, "expires_at": expires.isoformat(), "info": {"key": lic["key"], "level": lic.get("level"), "expires_at": lic.get("expires_at").isoformat() if lic.get("expires_at") else None, "hwid": hwid}}
 
 @router.post("/{app_name}/var")

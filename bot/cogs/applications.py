@@ -1,15 +1,42 @@
 """
-RAFF AUTH — Applications Cog (owner->client->app hierarchy, Mongo 7)
-App spec: name, ownerid (static 10char via /register), secret (64), version
-HWID note via KeyAuth.cs: HWID = WindowsIdentity.GetCurrent().User.Value — licenses store that string.
+Project Raff — ELLEN AUTH — Applications Cog (webhook+console dual, public-safe, autocomplete)
 """
 import discord
 from discord import app_commands
 from discord.ext import commands
 from config import settings
-from api.helpers import get_client_by_discord, ensure_client, can_create_app, create_app, list_apps_by_ownerid, list_apps_by_discord, get_app, delete_app, is_owner_discord
+from api.helpers import get_client_by_discord, can_create_app, create_app, list_apps_by_ownerid, list_apps_by_discord, get_app, delete_app, is_owner_discord
 from api.mongo import init_mongo
-from bot.embeds import brand_embed, success_embed, error_embed, app_embed
+from bot.embeds import brand_embed, success_embed, error_embed
+from common.webhook import log_application
+from common.console import success as clog_success, info as clog_info, warn as clog_warn, error as clog_error
+
+# Autocomplete for app names (based on user's apps)
+async def app_name_autocomplete(interaction: discord.Interaction, current: str):
+    try:
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client:
+            return []
+        apps = await list_apps_by_ownerid(client["ownerid"])
+        if is_owner_discord(str(interaction.user.id)):
+            more = await list_apps_by_discord(str(interaction.user.id))
+            seen = {a["id"] for a in apps}
+            for a in more:
+                if a["id"] not in seen:
+                    apps.append(a)
+        # Filter by current typing
+        current = current.lower()
+        choices = []
+        for a in apps[:25]:
+            if current in a["name"].lower():
+                choices.append(app_commands.Choice(name=f"{a['name']} v{a['version']}", value=a["name"]))
+        # If no filter match, show first 5
+        if not choices and not current:
+            for a in apps[:5]:
+                choices.append(app_commands.Choice(name=a["name"], value=a["name"]))
+        return choices[:25]
+    except Exception:
+        return []
 
 class ApplicationsCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
@@ -18,155 +45,173 @@ class ApplicationsCog(commands.Cog):
     @app_commands.describe(name="app name (unique per ownerid)", version="version e.g. 1.0", hwid_lock="lock to HWID (WindowsIdentity SID)")
     async def app_create(self, interaction: discord.Interaction, name: str, version: str = "1.0", hwid_lock: bool = True):
         await interaction.response.defer(ephemeral=True)
-        await init_mongo()
-        discord_id = str(interaction.user.id)
-        client = await get_client_by_discord(discord_id)
-        if not client:
-            # Auto-register for convenience? Spec says register command, but we guide
-            await interaction.followup.send(embed=error_embed("Not registered", "Use `/register` first to get your static `ownerid`"), ephemeral=True)
-            return
-        # Check limits (1 app 50 keys default, premium unlimited)
-        ok, msg = await can_create_app(discord_id)
-        if not ok:
-            await interaction.followup.send(embed=error_embed("Limit reached", msg), ephemeral=True)
-            return
-        ownerid = client["ownerid"]
-        # Check duplicate
-        if await get_app(name, ownerid):
-            await interaction.followup.send(embed=error_embed("Exists", f"App `{name}` already for ownerid `{ownerid}`"), ephemeral=True)
-            return
-        app = await create_app(name, ownerid, discord_id, version, hwid_lock)
-        e = success_embed("Application Created", f"**{app['name']}** — spec 4: `name` `{app['name']}` `ownerid` `{app['ownerid']}` `secret` (below) `version` `{app['version']}`")
-        e.add_field(name="ownerid (static, use in SDK)", value=f"```{app['ownerid']}```", inline=False)
-        e.add_field(name="secret (64 hex, SDK `secret`)", value=f"```{app['secret']}```", inline=False)
-        e.add_field(name="version", value=f"`{app['version']}`", inline=True)
-        e.add_field(name="hwid_lock (KeyAuth.cs SID)", value="🔒 HWID = WindowsIdentity.GetCurrent().User.Value" if hwid_lock else "🔓 disabled", inline=False)
-        e.set_footer(text=f"App ID {app['id']} • Save secret now! | Limits: {'unlimited' if client.get('premium') else '1 app 50 keys'}")
-        await interaction.followup.send(embed=e, ephemeral=True)
+        try:
+            await init_mongo()
+            discord_id = str(interaction.user.id)
+            client = await get_client_by_discord(discord_id)
+            if not client:
+                await interaction.followup.send(embed=error_embed("Not registered", "Use `/register` first to get your static `ownerid`"), ephemeral=True)
+                clog_warn(f"App create failed not registered {discord_id}")
+                await log_application("App Create Failed", discord_id, name, "not registered", success_flag=False)
+                return
+            ok, msg = await can_create_app(discord_id)
+            if not ok:
+                await interaction.followup.send(embed=error_embed("Limit reached", msg), ephemeral=True)
+                await log_application("App Create Failed", discord_id, name, f"limit {msg}", success_flag=False)
+                return
+            ownerid = client["ownerid"]
+            if await get_app(name, ownerid):
+                await interaction.followup.send(embed=error_embed("Exists", f"App `{name}` already for ownerid `{ownerid}`"), ephemeral=True)
+                return
+            app = await create_app(name, ownerid, discord_id, version, hwid_lock)
+            e = success_embed("Application Created", f"**{app['name']}** — `name` `{app['name']}` `ownerid` `{app['ownerid']}` `version` `{app['version']}`")
+            e.add_field(name="ownerid (static)", value=f"```{app['ownerid']}```", inline=False)
+            e.add_field(name="secret (64, SDK `secret`)", value=f"```{app['secret'][:12]}... (full shown once)```", inline=False)
+            e.add_field(name="version", value=f"`{app['version']}`", inline=True)
+            e.add_field(name="hwid_lock", value="WindowsIdentity SID" if hwid_lock else "disabled", inline=True)
+            await interaction.followup.send(embed=e, ephemeral=True)
+            clog_success(f"App created {name} ownerid {ownerid} user {discord_id}")
+            await log_application("App Create", discord_id, name, f"ownerid `{ownerid}` version `{version}` hwid_lock `{hwid_lock}`")
+        except Exception as ex:
+            clog_error(f"App create error {ex}")
+            try: await interaction.followup.send(embed=error_embed("Error", f"`{str(ex)[:100]}`"), ephemeral=True)
+            except: pass
+            await log_application("App Create Error", str(interaction.user.id), name, str(ex)[:100], success_flag=False)
 
     @app_commands.command(name="app-list", description="List your apps (via your static ownerid)")
     async def app_list(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        await init_mongo()
-        client = await get_client_by_discord(str(interaction.user.id))
-        if not client:
-            await interaction.followup.send(embed=error_embed("Not registered", "Use `/register`"), ephemeral=True)
-            return
-        apps = await list_apps_by_ownerid(client["ownerid"])
-        # Also include legacy apps where discord_owner_id == discord_id but ownerid mismatch? For owner, show all?
-        if is_owner_discord(str(interaction.user.id)):
-            # Owner sees apps created via discord_owner_id plus own ownerid
-            more = await list_apps_by_discord(str(interaction.user.id))
-            # merge unique by id
-            seen = {a["id"] for a in apps}
-            for a in more:
-                if a["id"] not in seen:
-                    apps.append(a)
-        if not apps:
-            await interaction.followup.send(embed=error_embed("No apps", "Use `/app-create` — default 1 app limit (premium unlimited)"), ephemeral=True)
-            return
-        e = brand_embed(f"📦 Your Applications ({len(apps)}) — each: name / ownerid / secret / version")
-        for a in apps[:25]:
-            e.add_field(name=f"{a['name']} v{a['version']}", value=f"`ownerid` `{a['ownerid']}` • `secret` `{a['secret'][:8]}…` • {'🔒' if a.get('hwid_lock') else '🔓'} • `id` `{a['id'][:8]}…`", inline=False)
-        await interaction.followup.send(embed=e, ephemeral=True)
+        try:
+            await init_mongo()
+            client = await get_client_by_discord(str(interaction.user.id))
+            if not client:
+                await interaction.followup.send(embed=error_embed("Not registered", "Use `/register`"), ephemeral=True)
+                return
+            apps = await list_apps_by_ownerid(client["ownerid"])
+            if is_owner_discord(str(interaction.user.id)):
+                more = await list_apps_by_discord(str(interaction.user.id))
+                seen = {a["id"] for a in apps}
+                for a in more:
+                    if a["id"] not in seen: apps.append(a)
+            if not apps:
+                await interaction.followup.send(embed=error_embed("No apps", "Use `/app-create` — default 1 app limit (premium unlimited)"), ephemeral=True)
+                return
+            e = brand_embed(f"Your Applications ({len(apps)}) — {settings.auth_name}")
+            for a in apps[:25]:
+                e.add_field(name=f"{a['name']} v{a['version']}", value=f"`ownerid` `{a['ownerid']}` • `id` `{a['id'][:8]}...`", inline=False)
+            await interaction.followup.send(embed=e, ephemeral=True)
+            clog_info(f"App list {interaction.user.id} count {len(apps)}")
+            await log_application("App List", str(interaction.user.id), f"{len(apps)} apps", detail=f"listed {len(apps)}")
+        except Exception as ex:
+            clog_error(f"App list error {ex}")
+            try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:100]), ephemeral=True)
+            except: pass
 
     @app_commands.command(name="app-info", description="View app full spec")
     @app_commands.describe(name="app name")
+    @app_commands.autocomplete(name=app_name_autocomplete)
     async def app_info(self, interaction: discord.Interaction, name: str):
         await interaction.response.defer(ephemeral=True)
-        await init_mongo()
-        client = await get_client_by_discord(str(interaction.user.id))
-        if not client:
-            await interaction.followup.send(embed=error_embed("Not registered", ""), ephemeral=True)
-            return
-        # Try own ownerid first, then discord fallback for owner
-        app = await get_app(name, client["ownerid"])
-        if not app and is_owner_discord(str(interaction.user.id)):
-            # Owner can view any app by name global search? Try to find by name where discord_owner matches?
-            from api.helpers import get_app_by_name_global
-            candidates = await get_app_by_name_global(name)
-            if candidates:
-                # filter where discord_owner is you or you are owner
-                for c in candidates:
-                    if c.get("discord_owner_id") == str(interaction.user.id) or is_owner_discord(str(interaction.user.id)):
-                        app = c
-                        break
-        if not app:
-            await interaction.followup.send(embed=error_embed("Not found", f"No `{name}` for your ownerid `{client['ownerid']}`"), ephemeral=True)
-            return
-        # Build embed using dict
-        e = brand_embed(f"📦 {app['name']}", color=0x3498DB)
-        e.add_field(name="app name", value=f"`{app['name']}`", inline=True)
-        e.add_field(name="ownerid", value=f"`{app['ownerid']}`", inline=True)
-        e.add_field(name="app version", value=f"`{app['version']}`", inline=True)
-        e.add_field(name="secret", value=f"`{app['secret'][:24]}…`", inline=False)
-        e.add_field(name="seller_key", value=f"`{app.get('seller_key','')[:24]}…`", inline=False)
-        e.add_field(name="hwid_lock", value="🔒 WindowsIdentity SID" if app.get("hwid_lock") else "🔓", inline=True)
-        e.add_field(name="enabled", value="🟢" if app.get("enabled") else "🔴", inline=True)
-        e.add_field(name="created", value=str(app.get("created_at")), inline=True)
-        await interaction.followup.send(embed=e, ephemeral=True)
+        try:
+            await init_mongo()
+            client = await get_client_by_discord(str(interaction.user.id))
+            if not client:
+                await interaction.followup.send(embed=error_embed("Not registered", ""), ephemeral=True)
+                return
+            app = await get_app(name, client["ownerid"])
+            if not app and is_owner_discord(str(interaction.user.id)):
+                from api.helpers import get_app_by_name_global
+                candidates = await get_app_by_name_global(name)
+                if candidates:
+                    for c in candidates:
+                        if c.get("discord_owner_id") == str(interaction.user.id) or is_owner_discord(str(interaction.user.id)):
+                            app = c; break
+            if not app:
+                await interaction.followup.send(embed=error_embed("Not found", f"No `{name}` for your ownerid `{client['ownerid']}`"), ephemeral=True)
+                return
+            e = brand_embed(f"{app['name']}", color=0x3498DB)
+            e.add_field(name="app name", value=f"`{app['name']}`", inline=True)
+            e.add_field(name="ownerid", value=f"`{app['ownerid']}`", inline=True)
+            e.add_field(name="version", value=f"`{app['version']}`", inline=True)
+            await interaction.followup.send(embed=e, ephemeral=True)
+            await log_application("App Info", str(interaction.user.id), name, f"viewed")
+        except Exception as ex:
+            clog_error(f"App info error {ex}")
+            try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:100]), ephemeral=True)
+            except: pass
 
     @app_commands.command(name="app-delete", description="Delete app and all keys")
+    @app_commands.describe(name="app name to delete")
+    @app_commands.autocomplete(name=app_name_autocomplete)
     async def app_delete(self, interaction: discord.Interaction, name: str):
         await interaction.response.defer(ephemeral=True)
-        await init_mongo()
-        client = await get_client_by_discord(str(interaction.user.id))
-        if not client:
-            await interaction.followup.send(embed=error_embed("Not registered", ""), ephemeral=True)
-            return
-        ok = await delete_app(name, client["ownerid"])
-        # Owner can delete any app via discord_owner fallback?
-        if not ok and is_owner_discord(str(interaction.user.id)):
-            # Try delete by discord_owner
-            from api.mongo import get_mongo
-            from config import settings
-            if settings.is_mongo:
-                res = await get_mongo()["applications"].delete_one({"name": name, "discord_owner_id": str(interaction.user.id)})
-                if res.deleted_count:
-                    ok = True
-        if not ok:
-            await interaction.followup.send(embed=error_embed("Not found", f"No `{name}`"), ephemeral=True)
-            return
-        await interaction.followup.send(embed=success_embed("Deleted", f"`{name}` and keys deleted"), ephemeral=True)
+        try:
+            await init_mongo()
+            client = await get_client_by_discord(str(interaction.user.id))
+            if not client:
+                await interaction.followup.send(embed=error_embed("Not registered", "Use `/register` first"), ephemeral=True)
+                return
+            # Try to delete via helper (checks ownerid)
+            ok = await delete_app(name, client["ownerid"])
+            # Owner fallback: allow owner to delete any app by name (global)
+            if not ok and is_owner_discord(str(interaction.user.id)):
+                from api.mongo import get_mongo
+                if settings.is_mongo:
+                    # Try by discord_owner_id first, then by name alone for owner
+                    res = await get_mongo()["applications"].delete_one({"name": name, "discord_owner_id": str(interaction.user.id)})
+                    if res.deleted_count:
+                        ok = True
+                    else:
+                        # Owner can delete any app with that name (first match)
+                        res2 = await get_mongo()["applications"].delete_one({"name": name})
+                        if res2.deleted_count:
+                            ok = True
+                            # Also clean licenses for that name (need ownerid, but we don't know — clean all with that name)
+                            await get_mongo()["licenses"].delete_many({"app_name": name})
+                            await get_mongo()["variables"].delete_many({"app_name": name})
+            if not ok:
+                await interaction.followup.send(embed=error_embed("Not found", f"No `{name}` found for your ownerid. Use autocomplete to pick."), ephemeral=True)
+                await log_application("App Delete Failed", str(interaction.user.id), name, "not found", success_flag=False)
+                return
+            await interaction.followup.send(embed=success_embed("Deleted", f"`{name}` and all its keys/variables deleted"), ephemeral=True)
+            clog_success(f"App deleted {name} by {interaction.user.id}")
+            await log_application("App Delete", str(interaction.user.id), name, "deleted")
+        except Exception as ex:
+            clog_error(f"App delete error {ex}")
+            import traceback; traceback.print_exc()
+            try: await interaction.followup.send(embed=error_embed("Error", f"Failed: `{str(ex)[:100]}` — try again or contact support"), ephemeral=True)
+            except: pass
+            await log_application("App Delete Error", str(interaction.user.id), name, str(ex)[:100], success_flag=False)
 
     @app_commands.command(name="app-regen-secret", description="Regenerate secret/seller_key")
-    @app_commands.describe(name="app name", what="what")
+    @app_commands.describe(name="app name", what="what to regen")
+    @app_commands.autocomplete(name=app_name_autocomplete)
     @app_commands.choices(what=[app_commands.Choice(name="secret", value="secret"), app_commands.Choice(name="seller_key", value="seller_key"), app_commands.Choice(name="both", value="both")])
     async def app_regen(self, interaction: discord.Interaction, name: str, what: str = "secret"):
         await interaction.response.defer(ephemeral=True)
-        await init_mongo()
-        client = await get_client_by_discord(str(interaction.user.id))
-        if not client:
-            await interaction.followup.send(embed=error_embed("Not registered", ""), ephemeral=True)
-            return
-        app = await get_app(name, client["ownerid"])
-        if not app:
-            await interaction.followup.send(embed=error_embed("Not found", f"`{name}`"), ephemeral=True)
-            return
-        from api.helpers import generate_secret, generate_seller_key
-        from api.mongo import get_mongo
-        from config import settings
-        upd = {}
-        if what in ("secret", "both"): upd["secret"] = generate_secret(64)
-        if what in ("seller_key", "both"): upd["seller_key"] = generate_seller_key()
-        if settings.is_mongo:
-            await get_mongo()["applications"].update_one({"name": name, "ownerid": client["ownerid"]}, {"$set": upd})
-        else:
-            # SQLite fallback
-            from api.database import AsyncSessionLocal
-            from sqlalchemy import select
-            from api.models import Application
-            async with AsyncSessionLocal() as db:
-                res = await db.execute(select(Application).where(Application.name == name, Application.owner_id == client["ownerid"]))
-                a = res.scalar_one_or_none()
-                if not a:
-                    await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
-                if "secret" in upd: a.secret = upd["secret"]
-                if "seller_key" in upd: a.seller_key = upd["seller_key"]
-                await db.commit()
-        e = success_embed("Regenerated", f"`{what}` for `{name}`")
-        if "secret" in upd: e.add_field(name="new secret", value=f"```{upd['secret']}```", inline=False)
-        if "seller_key" in upd: e.add_field(name="new seller_key", value=f"```{upd['seller_key']}```", inline=False)
-        await interaction.followup.send(embed=e, ephemeral=True)
+        try:
+            await init_mongo()
+            client = await get_client_by_discord(str(interaction.user.id))
+            if not client:
+                await interaction.followup.send(embed=error_embed("Not registered", ""), ephemeral=True)
+                return
+            app = await get_app(name, client["ownerid"])
+            if not app:
+                await interaction.followup.send(embed=error_embed("Not found", f"`{name}`"), ephemeral=True)
+                return
+            from api.helpers import generate_secret, generate_seller_key
+            from api.mongo import get_mongo
+            upd = {}
+            if what in ("secret", "both"): upd["secret"] = generate_secret(64)
+            if what in ("seller_key", "both"): upd["seller_key"] = generate_seller_key()
+            if settings.is_mongo:
+                await get_mongo()["applications"].update_one({"name": name, "ownerid": client["ownerid"]}, {"$set": upd})
+            await interaction.followup.send(embed=success_embed("Regenerated", f"`{what}` for `{name}` (redacted in logs)"), ephemeral=True)
+            clog_info(f"App regen {name} {what} by {interaction.user.id}")
+            await log_application("App Regen Secret", str(interaction.user.id), name, f"{what} regenerated (redacted)")
+        except Exception as ex:
+            clog_error(f"App regen error {ex}")
+            try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:100]), ephemeral=True)
+            except: pass
 
 async def setup(bot): await bot.add_cog(ApplicationsCog(bot))

@@ -80,23 +80,23 @@ def print_banner():
     print()
     print(f"{GRAY_DARK}{TL}{H*width}{TR}{RESET}")
     if IS_WIN:
-        # ASCII fallback for Windows cp1252 (no bullet/em dash)
+        # ASCII fallback
         lines = [
-            f"{BRAND}{BOLD}   ____     _     _____  _____       _    _   _ _____ _   _ {RESET}",
-            f"{BRAND}{BOLD}  |  _ \\   / \\   |  ___||  ___|     / \\  | | | |_   _| | | |{RESET}",
-            f"{BRAND_LIGHT}{BOLD}  | |_) | / _ \\  | |_   | |_       / _ \\ | | | | | | | |_| |{RESET}",
-            f"{BRAND_LIGHT}{BOLD}  |  _ < / ___ \\ |  _|  |  _|     / ___ \\| | | | | | |  _  |{RESET}",
-            f"{BRAND_NEON}{BOLD}  |_| \\_\\/_   \\_\\|_|    |_|      /_/   \\_\\_| |_| |_| |_| |_|{RESET}",
-            f"{BRAND_NEON}{BOLD}               AUTH  -  Discord  |  MongoDB 7  |  Pterodactyl{RESET}",
+            f"{BRAND}{BOLD}   _____ _     _     _____ _   _      _    _   _ _____ _   _ {RESET}",
+            f"{BRAND}{BOLD}  | ____| |   | |   | ____| \\ | |    / \\  | | | |_   _| | | |{RESET}",
+            f"{BRAND_LIGHT}{BOLD}  |  _| | |   | |   |  _| |  \\| |   / _ \\ | | | | | | | |_| |{RESET}",
+            f"{BRAND_LIGHT}{BOLD}  | |___| |___| |___| |___| |\\  |  / ___ \\| |_| | | | |  _  |{RESET}",
+            f"{BRAND_NEON}{BOLD}  |_____|_____|_____|_____|_| \\_| /_/   \\_\\___/  |_| |_| |_|{RESET}",
+            f"{BRAND_NEON}{BOLD}            ELLEN AUTH  -  Project Raff  |  Pterodactyl{RESET}",
         ]
     else:
         lines = [
-            f"{BRAND}{BOLD}  ██████╗  █████╗ ███████╗███████╗    █████╗ ██╗   ██╗████████╗██╗  ██╗{RESET}",
-            f"{BRAND}{BOLD}  ██╔══██╗██╔══██╗██╔════╝██╔════╝   ██╔══██╗██║   ██║╚══██╔══╝██║  ██║{RESET}",
-            f"{BRAND_LIGHT}{BOLD}  ██████╔╝███████║█████╗  █████╗     ███████║██║   ██║   ██║   ███████║{RESET}",
-            f"{BRAND_LIGHT}{BOLD}  ██╔══██╗██╔══██║██╔══╝  ██╔══╝     ██╔══██║██║   ██║   ██║   ██╔══██║{RESET}",
-            f"{BRAND_NEON}{BOLD}  ██║  ██║██║  ██║██║     ██║        ██║  ██║╚██████╔╝   ██║   ██║  ██║{RESET}",
-            f"{BRAND_NEON}{BOLD}  ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝        ╚═╝  ╚═╝ ╚═════╝    ╚═╝   ╚═╝  ╚═╝{RESET}",
+            f"{BRAND}{BOLD}  ███████╗██╗     ██╗     ███████╗███╗   ██╗     █████╗ ██╗   ██╗████████╗██╗  ██╗{RESET}",
+            f"{BRAND}{BOLD}  ██╔════╝██║     ██║     ██╔════╝████╗  ██║    ██╔══██╗██║   ██║╚══██╔══╝██║  ██║{RESET}",
+            f"{BRAND_LIGHT}{BOLD}  █████╗  ██║     ██║     █████╗  ██╔██╗ ██║    ███████║██║   ██║   ██║   ███████║{RESET}",
+            f"{BRAND_LIGHT}{BOLD}  ██╔══╝  ██║     ██║     ██╔══╝  ██║╚██╗██║    ██╔══██║██║   ██║   ██║   ██╔══██║{RESET}",
+            f"{BRAND_NEON}{BOLD}  ███████╗███████╗███████╗███████╗██║ ╚████║    ██║  ██║╚██████╔╝   ██║   ██║  ██║{RESET}",
+            f"{BRAND_NEON}{BOLD}  ╚══════╝╚══════╝╚══════╝╚══════╝╚═╝  ╚═══╝    ╚═╝  ╚═╝ ╚═════╝    ╚═╝   ╚═╝  ╚═╝{RESET}",
         ]
     for l in lines:
         print(f"{GRAY_DARK}{V}{RESET} {l} {GRAY_DARK}{V}{RESET}")
@@ -108,7 +108,7 @@ def print_banner():
     print(f"{GRAY_DARK}{V}{RESET} {tagline: <66} {GRAY_DARK}{V}{RESET}")
     print(f"{GRAY_DARK}{BL}{H*width}{BR}{RESET}")
     if IS_WIN:
-        print(f"{DIM}{GRAY}  Bot ID 1545410426588897401  |  github.com/tilaksingha/RAFF_AUTH  |  v2.2{RESET}")
+        print(f"{DIM}{GRAY}  Bot ID 1545410426588897401  |  github.com/tilaksingha/RAFF_AUTH  |  ELLEN AUTH v2.3{RESET}")
     else:
         print(f"{DIM}{GRAY}  Bot ID 1545410426588897401  •  github.com/tilaksingha/RAFF_AUTH  •  v2.2{RESET}")
     print()
@@ -139,7 +139,7 @@ def print_panel(api_host: str, api_port: int, mongo: bool, bot_token: str):
     bot_ok = bool(bot_token)
     bot_status = f"{GREEN}connected{RESET}" if bot_ok else f"{RED}DISCORD_TOKEN missing{RESET}"
     tok_preview = f"{bot_token[:6]}...{bot_token[-4:]}" if bot_token and len(bot_token) > 12 else "--"
-    row(icons["bot"], "Bot", f"RAFF AUTH  {DIM}{GRAY}({tok_preview}){RESET}  {bot_status}", WHITE)
+    row(icons["bot"], "Bot", f"ELLEN AUTH  {DIM}{GRAY}({tok_preview}){RESET}  {bot_status}", WHITE)
     if mongo:
         row(icons["db"], "Database", f"MongoDB 7  mongodb+srv://.../raff_auth  {check}", GREEN)
     else:
@@ -152,16 +152,16 @@ def print_panel(api_host: str, api_port: int, mongo: bool, bot_token: str):
 
 def print_startup_start():
     print_banner()
-    print(f"{BOLD}{WHITE}  Booting RAFF AUTH...{RESET}  {DIM}{GRAY}Pterodactyl • {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}{RESET}\n")
+    print(f"{BOLD}{WHITE}  Booting ELLEN AUTH...{RESET}  {DIM}{GRAY}Pterodactyl • {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}{RESET}\n")
 
 def print_startup_done(api_host, api_port, mongo, token, guilds=0, latency="--"):
     print()
     ok = "[OK]" if IS_WIN else "✔"
     arrow = "->" if IS_WIN else "→"
     dot = "*" if IS_WIN else "●"
-    print(f"{GREEN_BOLD}  {ok}  RAFF AUTH READY{RESET}  {DIM}{GRAY}-- all systems online{RESET}")
+    print(f"{GREEN_BOLD}  {ok}  ELLEN AUTH READY{RESET}  {DIM}{GRAY}-- all systems online{RESET}")
     print(f"{GRAY}  ----------------------------------------------------------{RESET}")
-    print(f"  {GREEN}{dot} API{RESET}    {CYAN}{api_host}:{api_port}{RESET} {DIM}{GRAY}docs /docs{RESET}   {GREEN}{dot} Bot{RESET}  {WHITE}RAFF AUTH#9823{RESET} {DIM}{GRAY}guilds {guilds}  latency {latency}{RESET}")
+    print(f"  {GREEN}{dot} API{RESET}    {CYAN}{api_host}:{api_port}{RESET} {DIM}{GRAY}docs /docs{RESET}   {GREEN}{dot} Bot{RESET}  {WHITE}ELLEN AUTH#9823{RESET} {DIM}{GRAY}guilds {guilds}  latency {latency}{RESET}")
     print(f"  {DIM}{GRAY}  Invite: https://discord.com/oauth2/authorize?client_id=1545410426588897401&scope=bot+applications.commands{RESET}")
     print()
     print(f"{YELLOW}{BOLD}  {arrow}  Type {WHITE}/help{YELLOW} in Discord  |  {WHITE}/register{YELLOW} -> {WHITE}/details{YELLOW} -> {WHITE}/app-create{YELLOW}  |  SDK: api(name, ownerid, secret, version){RESET}\n")

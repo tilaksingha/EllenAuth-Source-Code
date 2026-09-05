@@ -296,10 +296,17 @@ async def create_app(name: str, ownerid: str, discord_owner_id: str, version: st
 
 async def delete_app(name: str, ownerid: str) -> bool:
     if settings.is_mongo:
+        from api.mongo import get_mongo
         res = await mongo_delete_one("applications", {"name": name, "ownerid": ownerid})
-        # cascade licenses etc
-        await get_mongo()["licenses"].delete_many({"app_name": name, "ownerid": ownerid})
-        await get_mongo()["variables"].delete_many({"app_name": name, "ownerid": ownerid})
+        # cascade licenses etc (use same db handle, ignore errors)
+        try:
+            m = get_mongo()
+            await m["licenses"].delete_many({"app_name": name, "ownerid": ownerid})
+            await m["variables"].delete_many({"app_name": name, "ownerid": ownerid})
+            await m["sessions"].delete_many({"app_name": name, "ownerid": ownerid})
+            await m["blacklists"].delete_many({"app_name": name, "ownerid": ownerid})
+        except Exception:
+            pass
         return res.deleted_count > 0
     else:
         from api.database import AsyncSessionLocal

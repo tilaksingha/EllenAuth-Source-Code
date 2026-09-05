@@ -1,5 +1,5 @@
 """
-RAFF AUTH — FastAPI (MongoDB 7 + aesthetic console)
+ELLEN AUTH — FastAPI (Project Raff, MongoDB 7 + aesthetic console)
 """
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
@@ -30,13 +30,13 @@ async def lifespan(app: FastAPI):
     yield
     info("API shutdown")
 
-app = FastAPI(title="RAFF AUTH API", description="Self-hosted KeyAuth via Discord — MongoDB 7. App: name/ownerid(secret 64)/version + Key RAFF-XXXX + HWID SID", version="2.2.0", lifespan=lifespan)
+app = FastAPI(title="ELLEN AUTH API", description="Project Raff — Self-hosted KeyAuth via Discord — MongoDB 7. App: name/ownerid(secret 64)/version + Key RAFF-XXXX + HWID SID", version="2.3.0", lifespan=lifespan)
 
 origins = [o.strip() for o in settings.cors_origins.split(",")] if settings.cors_origins != "*" else ["*"]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 @app.get("/", tags=["health"])
-async def root(): return {"name": "RAFF AUTH", "version": "2.2.0", "bot_id": "1545410426588897401", "docs": "/docs", "mongo": settings.is_mongo}
+async def root(): return {"name": "ELLEN AUTH", "project": "Project Raff", "version": "2.3.0", "bot_id": "1545410426588897401", "docs": "/docs", "mongo": settings.is_mongo}
 
 @app.get("/health", tags=["health"])
 async def health(): return {"status": "ok", "mongo": settings.is_mongo}
