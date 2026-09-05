@@ -320,7 +320,7 @@ async def delete_app(name: str, ownerid: str) -> bool:
             return True
 
 # ---------- License helpers ----------
-async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 1, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None) -> list[dict]:
+async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 1, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None, hwid_lock: bool = True) -> list[dict]:
     app = await get_app(app_name, ownerid)
     if not app: raise ValueError("App not found")
     keys = []
@@ -344,7 +344,7 @@ async def create_licenses(app_name: str, ownerid: str, amount: int, level: int =
             raw = f"{prefix}-{generate_license_key()}" if prefix else generate_license_key()
         duration = None if duration_days == 0 else duration_days
         expires = utcnow() + timedelta(days=duration) if duration is not None else None
-        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "key": raw, "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "level": level, "duration_days": duration, "expires_at": expires, "hwid": None, "status": "active", "note": note, "created_by": created_by_discord, "created_at": utcnow(), "last_login": None, "uses": 0}
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "key": raw, "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "level": level, "duration_days": duration, "expires_at": expires, "hwid": None, "hwid_lock": hwid_lock, "status": "active", "note": note, "created_by": created_by_discord, "created_at": utcnow(), "last_login": None, "uses": 0}
         doc["id"] = doc["_id"]
         if settings.is_mongo:
             await mongo_insert_one("licenses", doc)
@@ -352,7 +352,7 @@ async def create_licenses(app_name: str, ownerid: str, amount: int, level: int =
             from api.database import AsyncSessionLocal
             from api.models import License
             async with AsyncSessionLocal() as db:
-                lic = License(id=doc["id"], key=raw, app_id=doc["app_id"], level=level, duration_days=duration, expires_at=expires, note=note, created_by=created_by_discord)
+                lic = License(id=doc["id"], key=raw, app_id=doc["app_id"], level=level, duration_days=duration, expires_at=expires, hwid_lock=hwid_lock, note=note, created_by=created_by_discord)
                 db.add(lic); await db.commit()
         keys.append(doc)
     return keys

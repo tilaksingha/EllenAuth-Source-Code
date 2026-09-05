@@ -141,6 +141,6 @@ class AdminCog(commands.Cog):
         e.add_field(name="⑤ Vars/Sessions", value="`/var-set|list|delete` `/app-stats` `/sessions` `/blacklist-add`", inline=False)
         e.add_field(name="⑥ Utility", value="`/commands` auto list, `/ping` bot/db/api, `/stats` bot, `/uptime`, `/servercount`, `/serverlist` (owner, 10 per msg)", inline=False)
         e.add_field(name="Invite/Support", value=f"[Invite]({settings.bot_invite_link}) | [Support]({settings.support_server_link})", inline=False)
-        await interaction.response.send_message(embed=e, ephemeral=True)
+        await interaction.response.send_message(embed=e, ephemeral=False)
 
 async def setup(bot): await bot.add_cog(AdminCog(bot))

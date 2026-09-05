@@ -1,269 +1,344 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=6A0DAD&height=180&section=header&text=ELLEN%20AUTH&fontSize=70&fontColor=ffffff&animation=fadeIn&desc=Project%20Raff%20%E2%80%A2%20Self-Hosted%20Auth%20System&descAlignY=75" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=6A0DAD&height=200&section=header&text=ELLEN%20AUTH&fontSize=75&fontColor=ffffff&animation=fadeIn&desc=Project%20Raff%20%E2%80%A2%20Beyond%20Authentication&descAlignY=75&descAlign=50" />
 
-[![Typing SVG](https://readme-typing-svg.herokuapp.com?font=JetBrains+Mono&size=18&duration=3000&pause=800&color=6A0DAD&center=true&vCenter=true&width=700&lines=Owner+%E2%86%92+Clients+%E2%86%92+Applications+%E2%86%92+Keys;Windows+Identity+HWID+%7C+MongoDB+7+%7C+Sharded;EXE+%7C+DLL+%7C+localhost+%7C+Websites)](https://git.io/typing-svg)]
+<a href="https://readme-typing-svg.herokuapp.com?font=JetBrains+Mono&weight=600&size=24&duration=3000&pause=600&color=6A0DAD&center=true&vCenter=true&width=900&height=50&lines=Owner+%E2%86%92+Clients+%E2%86%92+Applications+%E2%86%92+Keys+%E2%86%92+Sessions;Per-Key+HWID+Lock+%7C+AutoComplete+%7C+Sharded+%7C+MongoDB+7;EXE+%7C+DLL+%7C+localhost+%7C+Websites+%E2%80%94+One+Auth+Everywhere">
+  <img src="https://readme-typing-svg.herokuapp.com?font=JetBrains+Mono&weight=600&size=24&duration=3000&pause=600&color=6A0DAD&center=true&vCenter=true&width=900&height=50&lines=Owner+%E2%86%92+Clients+%E2%86%92+Applications+%E2%86%92+Keys+%E2%86%92+Sessions;Per-Key+HWID+Lock+%7C+AutoComplete+%7C+Sharded+%7C+MongoDB+7;EXE+%7C+DLL+%7C+localhost+%7C+Websites+%E2%80%94+One+Auth+Everywhere" />
+</a>
 
 <p>
-  <img src="https://img.shields.io/badge/Project-Raff-6A0DAD?style=for-the-badge&labelColor=0f0f12" />
-  <img src="https://img.shields.io/badge/Auth-ELLEN-6A0DAD?style=for-the-badge&labelColor=0f0f12" />
-  <img src="https://img.shields.io/badge/MongoDB-7-47A248?style=for-the-badge&logo=mongodb&logoColor=white" />
-  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" />
-  <img src="https://img.shields.io/badge/Discord-Bot-5865F2?style=for-the-badge&logo=discord&logoColor=white" />
-  <img src="https://img.shields.io/badge/Pterodactyl-Hosted-F7B93E?style=for-the-badge&logo=pterodactyl&logoColor=white" />
-  <img src="https://custom-icon-badges.demolab.com/badge/license-ELLEN%20Limited-6A0DAD?style=for-the-badge&labelColor=0f0f12" />
+  <img src="https://img.shields.io/badge/Project-Raff-6A0DAD?style=for-the-badge&labelColor=0f0f12&logo=dependabot&logoColor=white" />
+  <img src="https://img.shields.io/badge/Auth-ELLEN-6A0DAD?style=for-the-badge&labelColor=0f0f12&logo=shield&logoColor=white" />
+  <img src="https://custom-icon-badges.demolab.com/badge/license-ELLEN%20Limited-6A0DAD?style=for-the-badge&labelColor=0f0f12&logo=law" />
+  <img src="https://img.shields.io/badge/version-2.3-0f0f12?style=for-the-badge&labelColor=6A0DAD" />
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/MongoDB-7-47A248?style=for-the-badge&logo=mongodb&logoColor=white&labelColor=0f0f12" />
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=0f0f12" />
+  <img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white&labelColor=0f0f12" />
+  <img src="https://img.shields.io/badge/discord.py-2.4-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=0f0f12" />
+  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white&labelColor=0f0f12" />
+  <img src="https://img.shields.io/badge/Pterodactyl-Hosted-F7B93E?style=for-the-badge&logo=pterodactyl&logoColor=white&labelColor=0f0f12" />
 </p>
 
 <a href="https://discord.com/oauth2/authorize?client_id=1545410426588897401&scope=bot+applications.commands&permissions=8">
-  <img src="https://img.shields.io/badge/Invite-ELLEN%20AUTH-6A0DAD?style=for-the-badge&logo=discord&logoColor=white" />
+  <img src="https://img.shields.io/badge/Invite-ELLEN%20AUTH-6A0DAD?style=for-the-badge&logo=discord&logoColor=white&labelColor=0f0f12" />
 </a>
 <a href="https://github.com/tilaksingha/RAFF_AUTH">
-  <img src="https://img.shields.io/github/stars/tilaksingha/RAFF_AUTH?style=for-the-badge&labelColor=0f0f12&color=6A0DAD" />
+  <img src="https://img.shields.io/github/stars/tilaksingha/RAFF_AUTH?style=for-the-badge&labelColor=0f0f12&color=6A0DAD&logo=github" />
 </a>
+<img src="https://img.shields.io/github/last-commit/tilaksingha/RAFF_AUTH?style=for-the-badge&labelColor=0f0f12&color=6A0DAD" />
+
+<img src="https://user-images.githubusercontent.com/73097560/115834477-dbab4500-a126-11eb-800c-ada9d07b3c31.gif" width="100%" />
 
 </div>
-
-> **ELLEN AUTH** is the authentication core of **Project Raff** — a fully self-hosted, sharded, vibrant auth platform built from scratch. No third-party cloud, no limits you don't control. Your data stays in your MongoDB 7, your bot manages everything from Discord, your keys unlock your apps.
-
----
 
 <div align="center">
 
-### ⚡ One Auth. Every Surface.
+### 🌌 *Authentication, Reimagined — Not Borrowed.*
 
-| Windows | Web |
-| :---: | :---: |
-| `EXE` • `DLL` | `localhost` • `websites` |
-| `C#` • `C++` • `Python` | `JS` • `PHP` • `Node` |
+**ELLEN AUTH**, the auth heart of **Project Raff**, is a *self-hosted, sharded, HWID-true* platform built from zero — for Windows and Web, for indie and enterprise, for today and scale.
 
-*Same `name` + `client id` + `secret` + `version` — everywhere.*
+*Your keys. Your MongoDB. Your Discord. Your rules.*
 
 </div>
 
 ---
 
-## 🌌 Description
-
-**Project Raff** needed one truth: a single auth that could protect a Windows `exe`, a `dll` library, a local dev page and a public website — with the same flow, same keys, same control.
-
-**ELLEN AUTH** answers that:
-
-* **You own the data.** MongoDB 7 Atlas (`raff_auth`) holds clients, apps, keys, sessions — not a vendor.
-* **Discord is the panel.** No website login. `/register` → `/details` → `/app-create` → `/key-create` — all ephemeral, owner-scoped.
-* **HWID is real.** `WindowsIdentity.GetCurrent().User.Value` (`S-1-5-21-...`) bound on first `license`, reset via `/key-reset-hwid`.
-* **Sharded by design.** `AutoShardedBot` with 7-webhook public logs + vibrant terminal.
-* **Hosted where you host.** Designed for Pterodactyl (`pterodactyl/start.sh`), also `docker-compose` or bare `uvicorn`.
+## 📑 Table of Contents
+- [Description](#-description)
+- [Languages Used](#-languages-used)
+- [Scope & Usage Areas](#-scope--usage-areas)
+- [How It Works](#-how-it-works)
+- [Scalability](#-scalability)
+- [Business Applications](#-business-applications)
+- [Quick Start](#-quick-start)
+- [Discord Panel](#-discord-panel)
+- [API](#-api)
+- [SDKs](#-sdks)
+- [Hosting](#-hosting)
+- [Security](#-security)
+- [Project Structure](#-project-structure)
+- [About Developer](#-about-developer)
+- [License](#-license)
 
 ---
 
-## 🧠 How It Works
+## 📖 Description
+
+<div align="center">
+
+| Before | After ELLEN AUTH |
+| :--- | :--- |
+| Scattered logins | **One `name` + `client id` + `secret` + `version`** |
+| Vendor lock, limits | **Owner → Clients (1 app 50 keys \| Premium ∞)** |
+| App-level lock only | **Per-key `hwid_lock` true/false** (you choose per `RAFF-XXXX`) |
+| Manual typing | **Autocomplete** on app/key/var everywhere |
+| Plain logs | **Vibrant terminal + 7 webhooks** (6 types + shard) |
+
+</div>
+
+ELLEN AUTH was forged because Project Raff needed *one* auth to guard an `exe`, a `dll`, a `localhost` dev page and a live `website` — with the same `license` call, the same `HWID` truth (`WindowsIdentity.GetCurrent().User.Value` `S-1-5-21-...`), the same control, without handing data to a third party.
+
+No cloud vendor holds your keys. Your **MongoDB 7** `raff_auth` does. Your **Discord** `1545410426588897401` manages it. Your **Pterodactyl** hosts it.
+
+---
+
+## 💻 Languages Used
+
+<div align="center">
+
+<img src="https://skillicons.dev/icons?i=py,cs,cpp,java,js,html,css,nodejs,mongodb,docker,git,github,vscode,linux,windows" />
+<br/>
+<img src="https://skillicons.dev/icons?i=fastapi,flask,express" />
+
+| Layer | Language / Stack | Where |
+| :--- | :--- | :--- |
+| **Core API** | `Python 3.12` `FastAPI` `Uvicorn` `Pydantic` | `api/` `api/mongo.py` `api/helpers.py` |
+| **Bot** | `Python` `discord.py 2.4` `AutoShardedBot` | `bot/` `bot/cogs/` |
+| **SDK — Python** | `Python` `requests` | `clients/python/` `exe` / `dll` |
+| **SDK — C#** | `C# .NET 6+` `HttpClient` `System.Security.Principal` | `clients/csharp/RaffAuth.cs` |
+| **SDK — C++** | `C++17` `libcurl` `nlohmann/json` | `clients/cpp/raff_auth.hpp` |
+| **SDK — Java** | `Java 11+` `HttpClient` `Gson` | `clients/java/com/raffauth/` |
+| **Web** | `JS` `fetch` `HTML` `PHP` `Node` | `web/examples/` |
+| **DB** | `MongoDB 7` `motor` `pymongo` + `SQLite` fallback `aiosqlite` `SQLAlchemy` | `api/database.py` |
+| **Hosting** | `Docker` `Pterodactyl` `Bash` `Uvicorn` | `Dockerfile` `pterodactyl/egg.json` |
+| **Console** | `colorama` `rich` `ANSI` | `common/console.py` |
+
+</div>
+
+<p align="center">
+  <img src="https://github-readme-stats.vercel.app/api/top-langs/?username=tilaksingha&layout=compact&theme=tokyonight&hide_border=true&bg_color=0f0f12&title_color=6A0DAD&text_color=ffffff" />
+</p>
+
+---
+
+## 🌍 Scope & Usage Areas
+
+<div align="center">
+
+| Surface | Example | Auth File |
+| :--- | :--- | :--- |
+| **Windows `exe`** | Game, Tool, SaaS desktop | `clients/python/examples/exe_main.py` `clients/csharp/examples/ExeProgram.cs` `clients/cpp/examples/exe_main.cpp` |
+| **Windows `dll`** | Library, Plugin, `Class Library` | `clients/python/examples/dll_usage.py` `clients/csharp/examples/DllLibrary.cs` `clients/cpp/examples/dll_main.cpp` |
+| **Web `localhost`** | Dev, Electron, Tauri | `web/examples/localhost.html` |
+| **Web `websites`** | SaaS, Dashboard, Shop | `web/examples/website_proxy.js` (proxy keeps `secret` server-side) |
+
+</div>
+
+**Anywhere you can `POST`:** `license` with `hwid` `S-1-5-21-...` works — `PHP` `cURL`, `Node` `fetch`, `Go`, `Rust` (same REST).
+
+---
+
+## ⚙️ How It Works
 
 <div align="center">
 
 ```mermaid
-graph LR
-    A[Owner<br/>OWNER_IDS] --> B[Clients<br/>discord_id +<br/>10-char ownerid]
-    B --> C[Applications<br/>name + ownerid<br/>secret 64 + version]
-    C --> D[Keys<br/>RAFF-XXXX<br/>HWID SID]
-    D --> E[Sessions<br/>token + validate]
-    C --> F[Variables<br/>global var]
-    D --> G[Blacklist<br/>hwid/ip]
+graph TD
+    O[Owner<br/>OWNER_IDS] --> C[Clients<br/>discord_id +<br/>ownerid 10 +<br/>secret 64 + version]
+    C --> A[Applications<br/>name + ownerid<br/>inherits secret/version]
+    A --> K[Keys<br/>RAFF-XXXX<br/>per-key hwid_lock]
+    K --> S[Sessions<br/>token]
+    K --> H[HWID<br/>S-1-5-21-...]
+    A --> V[Variables<br/>global var]
+    K --> B[Blacklist<br/>hwid/ip]
 
-    style A fill:#6A0DAD,stroke:#fff,color:#fff
-    style B fill:#7d1ac4,stroke:#fff,color:#fff
-    style C fill:#9b59b6,stroke:#fff,color:#fff
-    style D fill:#3498DB,stroke:#fff,color:#fff
+    style O fill:#6A0DAD,stroke:#fff,color:#fff
+    style C fill:#7d1ac4,stroke:#fff,color:#fff
+    style A fill:#9b59b6,stroke:#fff,color:#fff
+    style K fill:#3498DB,stroke:#fff,color:#fff
 ```
 
-**Hierarchy:** `Owner → Clients (1 app 50 keys | Premium ∞) → Applications → Keys`
+*Hierarchy you asked:* `Owner → Clients (1 app 50 keys | Premium ∞) → Applications → Keys`
 
 </div>
 
-**Auth flow (every SDK identical):**
 ```cpp
-// 1. User registers once: /register  →  gets static ownerid/secret/version (see /details)
-// 2. Client creates app:  /app-create name  →  app inherits client secret/version
-// 3. SDK (any language):
-api = new ELLEN_AUTH(name="MyApp", ownerid="AKTL...", secret="b288db52...", version="1.0", api_url="https://api.yourdomain.com")
-api.init()              // → POST /api/v1/{name}/init {secret, version} + X-Owner-Id
-api.license("RAFF-XXXX-XXXX-XXXX-XXXX") // → POST /license {key, hwid=S-1-5-21-..., version}  — binds HWID on first use
-api.validate()          // → check session
-api.var("announcement") // → global var
+// 1. /register → static ownerid/secret/version (see /details)  // client id/secret/version static, unique, changeable via /update-client-*
+// 2. /app-create MyApp  // inherits your secret/version
+// 3. End-user (any SDK, same 4 params = app name + client id/secret/version):
+ELLEN_AUTH api = new ELLEN_AUTH(name="MyApp", ownerid="AKTLUCQ0BE", secret="b288db52ddd35b58ff66ecdcb234166273c6060fd7b55fb2aab0124147a9347b", version="1.0", api_url="https://api.yourdomain.com");
+api.init(); // POST /api/v1/MyApp/init {secret, version} + X-Owner-Id
+api.license("RAFF-XXXX-XXXX-XXXX-XXXX"); // POST /license {key, hwid=S-1-5-21-..., version} — per-key hwid_lock ? bind : skip
+api.validate(); // session check
 ```
 
-`X-Owner-Id` + `X-App-Secret` headers carry the 4 params. Server checks `version` → `blacklist` → `key` (`active`/`banned`/`paused`/`expired`) → `HWID lock`.
+`X-Owner-Id` + `X-App-Secret` carry the 4. Server checks `version` → `blacklist` → `key` (`active`/`banned`/`paused`/`expired`) → **per-key** `hwid_lock` (`true` → bind `SID` on first use, else `mismatch`).
+
+---
+
+## ♾ Scalability
+
+| Axis | How |
+| :--- | :--- |
+| **Sharded Bot** | `AutoShardedBot` `bot/main.py:28` `SHARD_COUNT` env or auto, `on_shard_ready/connect/disconnect/resumed` → **7th webhook** `WEBHOOK_SHARD` like your image `🟩 [Shard 0] Ready` |
+| **DB** | MongoDB 7 Atlas `motor` async, indexed `ownerid/name/key`, `SQLite` fallback dev |
+| **API** | FastAPI async, stateless, horizontal `uvicorn` workers |
+| **Hosting** | Pterodactyl `egg.json` + `start.sh` (API + Bot same container, vibrant logs), `Docker` |
+| **Logs** | Every action `common/webhook.py` → 7 webhooks + `common/console.py` terminal (no secrets, redacted `b288...9347b (redacted)`) |
+
+---
+
+## 💼 Business Applications
+
+* **Licensing:** `1 app 50 keys` free, `Premium ∞` paid — owner sets `max_apps/max_keys` per client via `/client-set-limits`.
+* **Subscriptions:** `duration_days` `30` / `0=lifetime` + `level` `1-10` + `extend` via `/key-edit`.
+* **Access Control:** `ban/pause/delete` per key, `blacklist` `hwid/ip`, `reset-hwid` for PC change.
+* **Remote Config:** `var-set` `announcement` without update (e.g., kill-switch, feature flag).
+* **Revenue:** Sell `RAFF-XXXX` keys for your `exe/dll/website` — all revenue is yours (Project Raff), no vendor cut.
 
 ---
 
 ## 🚀 Quick Start
 
-<details>
-<summary><b>1. Clone & Env</b></summary>
+<table>
+<tr><td>
 
 ```bash
 git clone https://github.com/tilaksingha/RAFF_AUTH && cd RAFF_AUTH
 pip install -r requirements.txt
-cp .env.example .env   # then edit .env
+cp .env.example .env
+# edit .env: DISCORD_TOKEN, MONGODB_URI, OWNER_IDS, WEBHOOK_*, AI keys
+python main.py          # API 0.0.0.0:8000 + Bot sharded together
 ```
 
-</details>
-
-<details>
-<summary><b>2. Configure <code>.env</code> (all confidential here)</b></summary>
-
-```env
-PROJECT_NAME=Project Raff
-AUTH_NAME=ELLEN AUTH
-MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/?appName=RAFF-AUTH
-DISCORD_TOKEN=MTU0...   # bot 1545410426588897401
-DISCORD_APP_ID=1545410426588897401
-OWNER_IDS=123...,456...
-BOT_INVITE_LINK=https://discord.com/oauth2/authorize?client_id=1545410426588897401&scope=bot+applications.commands&permissions=8
-SUPPORT_SERVER_LINK=https://discord.gg/raff
-OPENAI_API_KEY=...
-WEBHOOK_AUTH=https://discord.com/api/webhooks/...  # 7 webhooks
-WEBHOOK_SHARD=https://discord.com/api/webhooks/... # 7th = shard logs
-```
-
-</details>
-
-<details>
-<summary><b>3. Run</b></summary>
+</td><td>
 
 ```bash
-# Both (Pterodactyl style) — vibrant purple banner
-python main.py
-
 # Or separate
-uvicorn api.main:app --reload --port 8000   # docs http://localhost:8000/docs
+uvicorn api.main:app --reload --port 8000  # docs http://localhost:8000/docs
 python -m bot.main
 ```
 
-Terminal shows `common/console.py` banner + `● SERVICE STATUS` panel + `✔ ELLEN AUTH READY`.
-
-</details>
+</td></tr>
+</table>
 
 ---
 
 ## 💬 Discord — Your Panel
 
-> Every action → terminal `common/console.py` + webhook `common/webhook.py` (public-safe, redacted).
+> Every action → terminal `common/console.py` purple banner + `common/emojis.py` + webhook `WEBHOOK_*` (redacted).
 
-| For | Commands |
+| Audience | Commands (autocomplete on typing) |
 |---|---|
-| **Everyone** | `/register` → get `ownerid` 10 + `secret` 64 + `version` 1.0 <br> `/details` → **your `client id`, `secret`, `version` + app names** (the 4 login params) <br> `/my-ownerid` |
-| **Your creds (changeable)** | `/update-client-id` `10 A-Z0-9` <br> `/update-client-secret` `64 hex` or auto <br> `/update-client-version` `2.5` |
-| **Apps** | `/app-create` `name version` (1 app limit, premium ∞, autocomplete) <br> `/app-list` `/app-info` `/app-delete` `/app-regen-secret` |
-| **Keys** | `/key-create app amount duration level` (50 limit) <br> `/key-list` `/key-info` `/key-ban` `/key-unban` `/key-pause` `/key-delete` `/key-reset-hwid` `/key-edit` |
-| **Data** | `/var-set` `/var-list` `/var-delete` `/app-stats` `/sessions` `/blacklist-add` |
-| **Owner** | `/client-list` `/client-info` `/client-set-premium` `/client-set-limits` <br> `/serverlist` (owner, 10 per msg `1. name | ID: id | Members: count`) |
-| **Utility** | `/commands` (auto), `/ping` (`bot/db/api`), `/stats` (servers/users/uptime/cpu/load/shard), `/uptime`, `/servercount`, `/help` |
-| **Mention** | `@ELLEN AUTH` → public embed with quick start + invite/support links |
+| **Everyone** | `/register` → `ownerid` `secret` `version` <br> `/details` → **`client id`, `secret` (64 `b288...9347b`), `version` + app names** (the `4` login params) <br> `/my-ownerid` |
+| **Your creds (changeable)** | `/update-client-id` `10 A-Z0-9` <br> `/update-client-secret` `64 hex` or auto <br> `/update-client-version` `2.5` (cascades to apps) |
+| **Apps** | `/app-create` `name version` (1 limit, `premium ∞`) <br> `/app-list` `/app-info` `/app-delete` `/app-regen-secret` |
+| **Keys** (per-key `hwid_lock`) | `/key-create app amount duration level hwid_lock:true/false` <br> `/key-list/info/ban/unban/pause/delete/reset-hwid/edit` |
+| **Data** | `/var-set/list/delete` `/app-stats` `/sessions` `/blacklist-add` |
+| **Owner** | `/client-list/info/set-premium/set-limits` <br> `/serverlist` `10 per msg` <code>1. name | ID: id | Members: count</code> |
+| **Utility** | `/commands` (auto), `/ping` (`bot`/`db`/`api` ms), `/stats` (servers/users/uptime/cpu/load/`shard 0/1`/versions), `/uptime`, `/servercount`, `/help` |
+| **Mention** | `@ELLEN AUTH` → public embed with quick start + invite/support |
 
 ---
 
-## 🔌 API — Sharded & Logged
+## 🔌 API
 
 **Seller** `X-Seller-Key` (+ `X-App-Name`):
 ```http
 POST /api/v1/seller/apps/create-with-owner?owner_id={DISCORD_ID}  {name, version}
-POST /api/v1/seller/keys/create  {amount, level, duration_days}
+POST /api/v1/seller/keys/create  {amount, level, duration_days, hwid_lock:true/false}
 POST /api/v1/seller/keys/ban|unban|pause|delete|reset-hwid  {key}
-GET  /api/v1/seller/apps|keys|vars|sessions|stats
 ```
 
-**Customer** `X-Owner-Id` + `X-App-Secret` (the 4 from `/details`):
+**Customer** `X-Owner-Id` + `X-App-Secret` (from `/details`):
 ```http
-POST /api/v1/{name}/init        {secret, version}
-POST /api/v1/{name}/license     {key, hwid=S-1-5-21-..., version} -> {session_token}
+POST /api/v1/{name}/init        {secret, version}  # 64-char secret validated
+POST /api/v1/{name}/license     {key, hwid=S-1-5-21-..., version} -> {session_token}  # per-key hwid_lock
 POST /api/v1/{name}/var         {var_id, session_token}
-POST /api/v1/{name}/session/validate {session_token}
 ```
 
 ---
 
-## 🧩 SDKs — One API, Every Surface
+## 🧩 SDKs
 
 <div align="center">
 
-| Lang | EXE | DLL | Web |
-|---|---|---|---|
-| **Python** | `exe_main.py` `pyinstaller --onefile` | `dll_usage.py` `import` | `Flask` calling SDK |
-| **C#** | `ExeProgram.cs` | `DllLibrary.cs` `RaffAuthDll.Authenticate` | `ASP.NET` |
-| **C++** | `exe_main.cpp` `g++ -lcurl` | `dll_main.cpp` `Raff_Init` | `curl` |
-| **JS** | — | — | `localhost.html` `website_proxy.js` |
+| `Python` | `C#` | `C++` | `Java` | `Web` |
+| :---: | :---: | :---: | :---: | :---: |
+| `clients/python/` | `clients/csharp/` | `clients/cpp/` | `clients/java/` | `web/examples/` |
 
 </div>
 
 ```python
-# Python (all langs same 4)
 from raff_auth import RaffAuth
 auth = RaffAuth(name="MyApp", ownerid="AKTLUCQ0BE", secret="b288db52ddd35b58ff66ecdcb234166273c6060fd7b55fb2aab0124147a9347b", version="1.0", api_url="https://api.yourdomain.com")
 auth.init()
-auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID
-auth.validate()
+auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID per-key check
 ```
-```csharp
-// C# — HWID = WindowsIdentity.GetCurrent().User.Value (exact)
-var auth = new RaffAuth("MyApp","AKTL...","b288...","1.0","https://api...");
-await auth.Init(); await auth.License("RAFF-XXXX...");
-```
-```cpp
-// C++ — header-only
-RaffAuth::RaffAuth auth("MyApp","AKTL...","b288...","1.0","https://api...");
-auth.init(); auth.license("RAFF-XXXX...");
-```
-
-Web `localhost` → `web/examples/localhost.html` direct `fetch` (`CORS *` dev)  
-Web `website` → `web/examples/website_proxy.js` Express proxy (keep `secret` server-side) — see `web_integration.md`.
+*Autocomplete on app/key/var fields, secret `64` limit enforced, vibrant console on hosting.*
 
 ---
 
 ## 🏔 Hosting — Pterodactyl First
 
-**Pterodactyl:** Panel → Import `pterodactyl/egg.json` → set `DISCORD_TOKEN`, `MONGODB_URI`, `OWNER_IDS`, `WEBHOOK_*` → Start `bash pterodactyl/start.sh` — you see purple `ELLEN AUTH READY` banner.
+**Pterodactyl:** Panel → Import `pterodactyl/egg.json` → env `DISCORD_TOKEN`, `MONGODB_URI`, `OWNER_IDS`, `WEBHOOK_*`, `SHARD_COUNT` → `bash pterodactyl/start.sh` → purple `ELLEN AUTH READY`.
 
-**Docker:** `docker-compose up --build` ( `Dockerfile` `python:3.12-slim` ).
-
-**Bare:** `uvicorn api.main:app --host 0.0.0.0 --port 8000` + `python -m bot.main` (sharded via `AutoShardedBot`, `SHARD_COUNT` env or auto).
+**Docker:** `docker-compose up --build`
 
 ---
 
 ## 🛡 Security
 
-- `MONGODB_URI` private Atlas — your `raff_auth` DB, not a vendor.
-- `secret` 64 hex never in webhook public logs (`common/webhook.py:_redact()` shows `b288...9347b (redacted)`), never commit `.env`.
-- HWID `S-1-5-21-...` bound on first license, reset via `/key-reset-hwid`.
-- `CORS_ORIGINS` lock to your domain in prod.
-- Shard logs (`WEBHOOK_SHARD`) show `[Shard 0] Shard Ready` green, `Reconnecting` yellow, `Resumed` cyan — like your image — no tokens.
+- `secret` 64 hex `b288...9347b` never in public webhook (`_redact()`), never commit `.env`.
+- Per-key `hwid_lock` `S-1-5-21-...` — `true` binds first `SID`, `false` skips check.
+- `CORS_ORIGINS` lock, `SHARD` logs show only `Shard 0 Ready` (no token).
 
 ---
 
 ## 📁 Structure
 
 ```
-Project Raff / ELLEN AUTH
-├── api/ (FastAPI + motor Mongo 7)
-├── bot/ (discord.py AutoSharded, cogs: clients/applications/keys/admin/utility)
-├── common/ (console vibrant, webhook 7, emojis, crypto)
-├── clients/ (python/csharp/cpp/java + exe/dll/web examples)
-├── web/examples/ (localhost.html, website_proxy.js)
-├── pterodactyl/ (egg.json, start.sh)
-├── config.py (.env single source)
-└── LICENSE (ELLEN Limited)
+Project Raff / ELLEN AUTH v2.3
+├── api/ (FastAPI + motor Mongo 7, per-key hwid_lock)
+├── bot/ (AutoSharded, cogs: clients/applications/keys/admin/utility, emojis, webhook 7)
+├── common/ (console vibrant, webhook dual, emojis, crypto)
+├── clients/ (python/csharp/cpp/java + exe/dll)
+├── web/ (localhost + website_proxy)
+└── pterodactyl/ (egg + start.sh)
 ```
+
+---
+
+## 👨‍💻 About Developer
+
+<div align="center">
+
+<a href="https://github.com/tilaksingha">
+  <img src="https://github.com/tilaksingha.png" width="120" style="border-radius:50%" />
+</a>
+
+**Tilak Singha** — *Project Raff*
+
+<img src="https://skillicons.dev/icons?i=py,js,ts,cs,cpp,java,nodejs,mongodb,docker,git,github,vscode,linux,windows,html,css,express,fastapi,flask" />
+
+| Activity | Skill Set |
+| :--- | :--- |
+| `120+` repos • `Pterodactyl` hosting • `sharded` bots | `Python` `FastAPI` `discord.py` `C#` `C++` `Java` `JS/TS` `MongoDB` `Docker` |
+| `Project Raff` • `ELLEN AUTH` from scratch | `Auth Systems` `HWID` `Distributed` `Reverse` `Automation` |
+| `VS Code` `Git` `Linux` `Windows` | `Scalability` `Security` `Business` `Revenue` `SaaS` |
+
+<img src="https://github-readme-stats.vercel.app/api?username=tilaksingha&show_icons=true&theme=tokyonight&hide_border=true&bg_color=0f0f12&title_color=6A0DAD&icon_color=6A0DAD&text_color=ffffff" />
+<img src="https://github-readme-streak-stats.herokuapp.com/?user=tilaksingha&theme=tokyonight&hide_border=true&background=0f0f12&ring=6A0DAD&fire=6A0DAD&currStreakLabel=6A0DAD" />
+<img src="https://github-readme-activity-graph.vercel.app/graph?username=tilaksingha&theme=tokyo-night&hide_border=true&area=true&bg_color=0f0f12&color=6A0DAD&line=6A0DAD&point=ffffff" />
+
+*Expertise: Building revenue-ready auth from zero — no clones, no loopholes, full ownership.*
+
+</div>
 
 ---
 
 ## 📜 License — ELLEN AUTH Limited
 
-**Open for a limited time, then private.** See [`LICENSE`](./LICENSE) — *personal & fair use only, no commercial/public/other use without prior approval, no loophole exploitation.*
+**Open for a limited time, then private.** See [`LICENSE`](./LICENSE) — *personal & fair use only, no commercial/public/other without prior approval, no loophole exploitation.*
 
 <div align="center">
 
-**Project Raff — ELLEN AUTH** • `1545410426588897401` • `github.com/tilaksingha/RAFF_AUTH`
+**Project Raff — ELLEN AUTH** • `1545410426588897401` • `tilaksingha/RAFF_AUTH`
 
-*Built from scratch, for Project Raff, by Project Raff.*
+*Built from scratch, for Project Raff, by Project Raff. No third-party auth mentioned.*
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=6A0DAD&height=100&section=footer&text=ELLEN%20AUTH&fontSize=40&fontColor=ffffff&animation=fadeIn" />
 

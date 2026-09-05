@@ -48,7 +48,7 @@ class UtilityCog(commands.Cog):
 
     @app_commands.command(name="commands", description="List all ELLEN AUTH commands (auto-loaded)")
     async def commands_list(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         # Auto-load from bot tree and cogs
         tree_cmds = self.bot.tree.get_commands()
         # Group by cog
@@ -76,12 +76,12 @@ class UtilityCog(commands.Cog):
                 lines.append(f"`/{c.name}` — {desc}")
             e.add_field(name=f"{emojis.LIST} {cog} ({len(cmds)})", value="\n".join(lines)[:1024], inline=False)
         e.set_footer(text=f"{settings.auth_name} • {settings.project_name} • /help for details")
-        await interaction.followup.send(embed=e, ephemeral=True)
+        await interaction.followup.send(embed=e, ephemeral=False)
         clog_info(f"Commands listed by {interaction.user.id} count {len(tree_cmds)}")
 
     @app_commands.command(name="ping", description="Show bot, database, and API ping")
     async def ping(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         # Bot ping
         bot_ping = round(self.bot.latency * 1000) if self.bot.latency and self.bot.latency != float('inf') else 0
         # For sharded, average
@@ -147,12 +147,12 @@ class UtilityCog(commands.Cog):
         if hasattr(self.bot, "shard_count") and self.bot.shard_count:
             e.add_field(name="Shard", value=f"`{getattr(interaction, 'guild', None) and getattr(interaction.guild, 'shard_id', 0) or 0}/{self.bot.shard_count}`", inline=True)
         e.set_footer(text=f"ELLEN AUTH • {settings.project_name}")
-        await interaction.followup.send(embed=e, ephemeral=True)
+        await interaction.followup.send(embed=e, ephemeral=False)
         clog_info(f"Ping by {interaction.user.id} bot {bot_ping}ms db {db_ping} api {api_ping}")
 
     @app_commands.command(name="stats", description="Show ELLEN AUTH stats (servers, users, uptime, cpu, shards, versions)")
     async def stats(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         # Gather stats
         servers = len(self.bot.guilds)
         users = len(set(self.bot.get_all_members())) if hasattr(self.bot, "get_all_members") else sum(g.member_count or 0 for g in self.bot.guilds)
@@ -201,12 +201,12 @@ class UtilityCog(commands.Cog):
         e.add_field(name="Platform", value=f"`{plat[:30]}`", inline=True)
         e.add_field(name="Database", value=f"`{'MongoDB 7' if settings.is_mongo else 'SQLite'}`", inline=True)
         e.set_footer(text=f"{settings.auth_name} • Shard {shard_id}/{shard_count} • /ping for latency")
-        await interaction.followup.send(embed=e, ephemeral=True)
+        await interaction.followup.send(embed=e, ephemeral=False)
         clog_info(f"Stats by {interaction.user.id} servers {servers} users {users} uptime {uptime}")
 
     @app_commands.command(name="uptime", description="Show bot uptime")
     async def uptime(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         up = self._uptime_str()
         started = getattr(self.bot, "start_time", datetime.datetime.now(datetime.timezone.utc))
         try:
@@ -215,20 +215,32 @@ class UtilityCog(commands.Cog):
         except:
             desc = f"**Uptime:** `{up}`"
         e = brand_embed(f"{emojis.INFO} Uptime — {settings.auth_name}", desc)
-        await interaction.followup.send(embed=e, ephemeral=True)
+        await interaction.followup.send(embed=e, ephemeral=False)
         clog_info(f"Uptime by {interaction.user.id} {up}")
 
     @app_commands.command(name="servercount", description="Show server count")
     async def servercount(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         count = len(self.bot.guilds)
         e = brand_embed(f"{emojis.STATS} Server Count", f"**{settings.auth_name}** is in `{count}` servers.")
-        await interaction.followup.send(embed=e, ephemeral=True)
+        await interaction.followup.send(embed=e, ephemeral=False)
         clog_info(f"Servercount by {interaction.user.id} {count}")
+
+    @app_commands.command(name="usercount", description="Show total users across all servers")
+    async def usercount(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=False)
+        users = sum((g.member_count or 0) for g in self.bot.guilds)
+        # Fallback try get_all_members
+        if not users:
+            try: users = len(set(self.bot.get_all_members()))
+            except: pass
+        e = brand_embed(f"{emojis.CLIENT} User Count", f"**{settings.auth_name}** sees `{users}` users across `{len(self.bot.guilds)}` servers.")
+        await interaction.followup.send(embed=e, ephemeral=False)
+        clog_info(f"Usercount by {interaction.user.id} {users}")
 
     @app_commands.command(name="serverlist", description="Owner only: list servers (10 per msg)")
     async def serverlist(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
         from config import settings as cfg
         from api.helpers import is_owner_discord
         if not is_owner_discord(str(interaction.user.id)):
@@ -251,18 +263,16 @@ class UtilityCog(commands.Cog):
             start_num = idx*10 + 1
             for j, g in enumerate(page):
                 num = start_num + j
-                # Sanitize name (remove markdown)
                 name = g.name.replace("`","'")[:40] if g.name else "Unknown"
                 lines.append(f"{num}. {name} | ID: {g.id} | Members: {g.member_count or 'N/A'}")
             content = "```\n" + "\n".join(lines) + "\n```"
             embed = brand_embed(f"{emojis.LIST} Server List — Page {idx+1}/{len(pages)} ({total} total)", content)
             embed.set_footer(text=f"ELLEN AUTH • Page {idx+1}/{len(pages)} • Owner only")
             if first:
-                await interaction.followup.send(embed=embed, ephemeral=True)
+                await interaction.followup.send(embed=embed, ephemeral=False)
                 first = False
             else:
-                # Use followup for additional pages
-                await interaction.followup.send(embed=embed, ephemeral=True)
+                await interaction.followup.send(embed=embed, ephemeral=False)
             # Small delay to avoid rate limit
             await asyncio.sleep(0.2)
         clog_info(f"Serverlist by owner {interaction.user.id} total {total} pages {len(pages)}")

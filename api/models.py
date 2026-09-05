@@ -22,9 +22,8 @@ class Application(Base):
     owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # Discord ownerid
     secret: Mapped[str] = mapped_column(String(128), nullable=False)  # app secret
     version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")  # app version
-    # Extra (not in spec but useful, not exposed as required param)
+    # Extra
     seller_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)  # seller API token
-    hwid_lock: Mapped[bool] = mapped_column(Boolean, default=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -35,7 +34,7 @@ class Application(Base):
     __table_args__ = (Index("idx_app_name_owner", "name", "owner_id", unique=True),)
 
 class License(Base):
-    """Login Credential (Key) — the second required entity."""
+    """Login Credential (Key) — per-key hwid_lock (replaces per-app)."""
     __tablename__ = "licenses"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)  # RAFF-XXXX-...
@@ -44,6 +43,7 @@ class License(Base):
     duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)  # None = lifetime
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     hwid: Mapped[str | None] = mapped_column(String(128), nullable=True)  # bound on first use
+    hwid_lock: Mapped[bool] = mapped_column(Boolean, default=True)  # per-key HWID lock
     status: Mapped[str] = mapped_column(String(16), default="active")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
