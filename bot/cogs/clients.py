@@ -215,4 +215,78 @@ class ClientsCog(commands.Cog):
         else:
             await interaction.followup.send(embed=error_embed("Failed", ""), ephemeral=True)
 
+    @app_commands.command(name="premiumlist", description="List premium users — 10 per message (message response)")
+    async def premiumlist(self, interaction: discord.Interaction):
+        # Per your request: utility, not sensitive → message response (public, not ephemeral), 10 each, 1s delay
+        await interaction.response.defer(ephemeral=False)
+        await init_mongo()
+        from api.mongo import get_mongo
+        import asyncio
+        # Fetch premium clients
+        clients = await get_mongo()["clients"].find({"premium": True}).to_list(length=1000)
+        if not clients:
+            e = brand_embed("Premium Users — ELLEN AUTH", "No premium users yet.")
+            await interaction.followup.send(embed=e, ephemeral=False)
+            return
+        # Build pages 10 per msg
+        # Prepare display lines with username | ID
+        total = len(clients)
+        # For each client, try to resolve username via Discord cache/fetch
+        lines_all = []
+        for c in clients:
+            discord_id = c.get("discord_id", "")
+            # Try to get username
+            username = None
+            try:
+                user = self.bot.get_user(int(discord_id))
+                if not user:
+                    try:
+                        user = await self.bot.fetch_user(int(discord_id))
+                    except: pass
+                if user:
+                    username = f"{user.name}" + (f"#{user.discriminator}" if hasattr(user, "discriminator") and user.discriminator != "0" else "")
+                else:
+                    username = f"Unknown"
+            except:
+                username = "Unknown"
+            # Fallback to ownerid if username unknown
+            if not username or username == "Unknown":
+                username = c.get("ownerid", "Unknown")
+            lines_all.append((username, discord_id))
+
+        # Sort by username for stable order
+        lines_all.sort(key=lambda x: x[0].lower())
+
+        pages = [lines_all[i:i+10] for i in range(0, len(lines_all), 10)]
+        # First page as embed with description, rest as followups
+        for idx, page in enumerate(pages):
+            lines = []
+            start_num = idx*10 + 1
+            for j, (uname, did) in enumerate(page):
+                num = start_num + j
+                # Format exactly: 1. username | ID: user_id
+                lines.append(f"{num}. {uname} | ID: {did}")
+            content = "```\n" + "\n".join(lines) + "\n```"
+            embed = brand_embed(f"Premium Users — Page {idx+1}/{len(pages)} ({total} total)", content)
+            embed.set_footer(text=f"ELLEN AUTH • Page {idx+1}/{len(pages)} • 10 per message • 1s delay")
+            if idx == 0:
+                await interaction.followup.send(embed=embed, ephemeral=False)
+            else:
+                await interaction.followup.send(embed=embed, ephemeral=False)
+                await asyncio.sleep(1)
+            # Webhook log only once (first page) to avoid spam, but also console
+            if idx == 0:
+                from common.console import info as clog_info
+                clog_info(f"Premiumlist by {interaction.user.id} total {total} pages {len(pages)}")
+                # Log to owner webhook (public-safe, no secrets)
+                try:
+                    await log_owner("Premium List", str(interaction.user.id), f"{total} premium users", f"sent {len(pages)} pages, 10 per msg")
+                except: pass
+            else:
+                # For subsequent pages, just delay already, no extra log
+                await asyncio.sleep(0)  # already delayed above
+            # Delay 1s between messages (except after last)
+            if idx < len(pages) - 1:
+                await asyncio.sleep(1)
+
 async def setup(bot): await bot.add_cog(ClientsCog(bot))
