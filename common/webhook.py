@@ -98,20 +98,30 @@ async def log_system(event: str, detail: str = "", success_flag: bool = True):
 # --- Shard (7th webhook, public, no confidential) ---
 
 async def log_shard(shard_id: int, event: str, detail: str = "", color: int | None = None, replayed: int | None = None):
-    # Image style: [Shard 0] Shard Ready — Shard 0 is now ready.
-    # Colors: Ready green, Reconnecting yellow, Resumed cyan
-    if "Ready" in event: color = 0x2ECC71; emoji = "🟩"
-    elif "Reconnecting" in event: color = 0xF1C40F; emoji = "🟨"
-    elif "Resumed" in event: color = 0x3498DB; emoji = "🟦"
-    elif "Disconnect" in event: color = 0xE74C3C; emoji = "🟥"
-    else: color = color or 0x95A5A6; emoji = "🔷"
+    # User spec: Ready green, Connecting blue, connected yellow, disconnected red, reconnecting pink, reconnected purple
+    # Image ref: [Shard 0] Shard Ready — green, [Shard 1] Reconnecting — yellow, [Shard 1] Resumed — cyan (now purple per new spec)
+    e_low = event.lower()
+    if "ready" in e_low and "reconnect" not in e_low:
+        color = 0x2ECC71; emoji = "🟩"  # green
+    elif e_low == "shard connecting" or event == "Shard Connecting":
+        color = 0x3498DB; emoji = "🟦"  # blue
+    elif "connected" in e_low and "reconnect" not in e_low and "disconnect" not in e_low:
+        color = 0xF1C40F; emoji = "🟨"  # yellow
+    elif "disconnected" in e_low or "disconnect" in e_low:
+        color = 0xE74C3C; emoji = "🟥"  # red
+    elif "reconnecting" in e_low:
+        color = 0xEB459E; emoji = "💗"  # pink
+    elif "reconnected" in e_low or "resumed" in e_low:
+        color = 0x9B59B6; emoji = "🟪"  # purple
+    elif "resumed" in e_low:
+        color = 0x9B59B6; emoji = "🟪"
+    else:
+        color = color or 0x95A5A6; emoji = "🔷"
     title = f"[Shard {shard_id}] {event}"
     desc = f"Shard **{shard_id}** {detail}"
     if replayed is not None:
         desc += f"\nReplayed Events: **{replayed}**"
-    # Public: only shard id, event, not tokens
     await _send("shard", _embed(f"{emoji} {title}", desc, color, footer="ELLEN AUTH • Shards • Project Raff"))
-    # Also console
     info(f"[SHARD {shard_id}] {event} — {detail}" + (f" replayed {replayed}" if replayed is not None else ""))
 
 # Fire-and-forget helper (don't await in hot path, but we await in cog for simplicity)

@@ -95,19 +95,28 @@ class RaffBot(commands.AutoShardedBot):
 
     # --- Shard events (7th webhook, image style) ---
     async def on_shard_ready(self, shard_id):
-        info(f"Shard {shard_id} ready")
+        success(f"Shard {shard_id} ready")
         await log_shard(shard_id, "Shard Ready", f"Shard **{shard_id}** is now ready.")
 
     async def on_shard_connect(self, shard_id):
-        info(f"Shard {shard_id} connect")
+        info(f"Shard {shard_id} connecting")
+        await log_shard(shard_id, "Shard Connecting", f"Shard **{shard_id}** is connecting...")
+
+    async def on_connect(self):
+        # Global connect = yellow per spec (shard connected)
+        info("Shard connected")
+        # For sharded, log shard 0 as representative; per-shard connected is via on_shard_connect, this is global
+        try:
+            await log_shard(0, "Shard connected", f"Shard **0** connected.")
+        except: pass
 
     async def on_shard_disconnect(self, shard_id):
-        warn(f"Shard {shard_id} disconnect")
-        await log_shard(shard_id, "Shard Disconnect", f"Shard **{shard_id}** disconnected.")
+        warn(f"Shard {shard_id} disconnected")
+        await log_shard(shard_id, "Shard disconnected", f"Shard **{shard_id}** disconnected.")
 
     async def on_shard_resumed(self, shard_id):
-        success(f"Shard {shard_id} resumed")
-        await log_shard(shard_id, "Shard Resumed", f"Shard **{shard_id}** has resumed connection.", replayed=0)
+        success(f"Shard {shard_id} reconnected")
+        await log_shard(shard_id, "Shard reconnected", f"Shard **{shard_id}** has reconnected.", replayed=0)
 
     async def on_shard_reconnect(self, shard_id):
         warn(f"Shard {shard_id} reconnecting")
