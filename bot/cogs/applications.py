@@ -42,8 +42,8 @@ class ApplicationsCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
     @app_commands.command(name="app-create", description="Create app (name, ownerid static, secret, version) — uses your /register ownerid")
-    @app_commands.describe(name="app name (unique per ownerid)", version="version e.g. 1.0", hwid_lock="lock to HWID (WindowsIdentity SID)")
-    async def app_create(self, interaction: discord.Interaction, name: str, version: str = "1.0", hwid_lock: bool = True):
+    @app_commands.describe(name="app name (unique per ownerid)", version="version e.g. 1.0")
+    async def app_create(self, interaction: discord.Interaction, name: str, version: str = "1.0"):
         await interaction.response.defer(ephemeral=True)
         try:
             await init_mongo()
@@ -63,15 +63,14 @@ class ApplicationsCog(commands.Cog):
             if await get_app(name, ownerid):
                 await interaction.followup.send(embed=error_embed("Exists", f"App `{name}` already for ownerid `{ownerid}`"), ephemeral=True)
                 return
-            app = await create_app(name, ownerid, discord_id, version, hwid_lock)
+            app = await create_app(name, ownerid, discord_id, version)
             e = success_embed("Application Created", f"**{app['name']}** — `name` `{app['name']}` `ownerid` `{app['ownerid']}` `version` `{app['version']}`")
             e.add_field(name="ownerid (static)", value=f"```{app['ownerid']}```", inline=False)
             e.add_field(name="secret (64, SDK `secret`)", value=f"```{app['secret'][:12]}... (full shown once)```", inline=False)
             e.add_field(name="version", value=f"`{app['version']}`", inline=True)
-            e.add_field(name="hwid_lock", value="WindowsIdentity SID" if hwid_lock else "disabled", inline=True)
             await interaction.followup.send(embed=e, ephemeral=True)
             clog_success(f"App created {name} ownerid {ownerid} user {discord_id}")
-            await log_application("App Create", discord_id, name, f"ownerid `{ownerid}` version `{version}` hwid_lock `{hwid_lock}`")
+            await log_application("App Create", discord_id, name, f"ownerid `{ownerid}` version `{version}`")
         except Exception as ex:
             clog_error(f"App create error {ex}")
             try: await interaction.followup.send(embed=error_embed("Error", f"`{str(ex)[:100]}`"), ephemeral=True)

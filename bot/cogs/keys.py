@@ -15,8 +15,9 @@ class KeysCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
     @app_commands.command(name="key-create", description="Create license keys (login credential) for app")
-    @app_commands.describe(app_name="app name", amount="1-100", duration_days="0=lifetime", level="1-10", note="note")
-    async def key_create(self, interaction: discord.Interaction, app_name: str, amount: int = 1, duration_days: int = 30, level: int = 1, note: str | None = None):
+    @app_commands.describe(app_name="app name", amount="1-100", duration_days="0=lifetime", level="1-10", note="note", hwid_lock="lock to HWID (WindowsIdentity SID) — per key")
+    @app_commands.choices(hwid_lock=[app_commands.Choice(name="True (lock to HWID)", value="True"), app_commands.Choice(name="False (no lock)", value="False")])
+    async def key_create(self, interaction: discord.Interaction, app_name: str, hwid_lock: str, amount: int = 1, duration_days: int = 30, level: int = 1, note: str | None = None):
         await interaction.response.defer(ephemeral=True)
         if not 1 <= amount <= 100:
             await interaction.followup.send(embed=error_embed("Invalid", "1-100"), ephemeral=True); return
@@ -32,17 +33,18 @@ class KeysCog(commands.Cog):
             await interaction.followup.send(embed=error_embed("Limit", msg), ephemeral=True)
             await log_license("Key Create Failed", str(interaction.user.id), app_name, None, msg, success_flag=False)
             return
-        keys = await create_licenses(app_name, client["ownerid"], amount, level, duration_days, note, created_by_discord=str(interaction.user.id))
-        e = success_embed("Keys Created", f"{len(keys)} key(s) for `{app_name}`")
+        hwid_lock_bool = (hwid_lock == "True")
+        keys = await create_licenses(app_name, client["ownerid"], amount, level, duration_days, note, created_by_discord=str(interaction.user.id), hwid_lock=hwid_lock_bool)
+        e = success_embed("Keys Created", f"{len(keys)} key(s) for `{app_name}` — HWID Lock `{hwid_lock_bool}`")
         # Show FULL keys (ephemeral, only user sees — needed to share)
         full_list = "\n".join(f"`{k['key']}`" for k in keys[:15])
-        # Discord field limit 1024 — for large amounts, paginate
         if len(keys) > 15:
             full_list += f"\n*+{len(keys)-15} more — use `/key-list` to see all*"
         e.add_field(name=f"Keys ({len(keys)}) — full, copy to share", value=full_list, inline=False)
+        e.add_field(name="HWID Lock (per-key)", value=f"`{hwid_lock_bool}` — each key {'locked to SID' if hwid_lock_bool else 'no HWID check'}", inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
-        clog_success(f"Keys {len(keys)} for {app_name} by {interaction.user.id}")
-        await log_license("Key Create", str(interaction.user.id), app_name, f"{len(keys)} keys", f"amount {amount} level {level} duration {duration_days}")
+        clog_success(f"Keys {len(keys)} for {app_name} hwid_lock {hwid_lock_bool} by {interaction.user.id}")
+        await log_license("Key Create", str(interaction.user.id), app_name, f"{len(keys)} keys hwid_lock {hwid_lock_bool}", f"amount {amount} level {level} duration {duration_days} hwid_lock {hwid_lock_bool}")
 
     @app_commands.command(name="key-list", description="List keys for app")
     @app_commands.describe(app_name="app name", status_filter="filter")

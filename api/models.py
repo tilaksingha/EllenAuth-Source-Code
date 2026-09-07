@@ -17,12 +17,11 @@ class Application(Base):
     __tablename__ = "applications"
     # Internal
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    # Spec-required four
+    # Spec-required: name, ownerid, secret — version is now client-specific (clients.version)
     name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)  # app name
-    owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # Discord ownerid
-    secret: Mapped[str] = mapped_column(String(128), nullable=False)  # app secret
-    version: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0")  # app version
-    # Extra
+    owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # Discord ownerid (client id)
+    secret: Mapped[str] = mapped_column(String(128), nullable=False)  # app secret (mirrors client secret)
+    # version is client-specific, not per-app; kept for backward compat but not used (deprecated)
     seller_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)  # seller API token
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
