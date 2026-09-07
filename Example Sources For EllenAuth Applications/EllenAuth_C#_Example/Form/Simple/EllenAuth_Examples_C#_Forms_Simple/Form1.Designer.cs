@@ -16,6 +16,15 @@
         private System.Windows.Forms.Label lblHwid;
         private System.Windows.Forms.TextBox txtHwid;
         private System.Windows.Forms.Label lblInfo;
+        private System.Windows.Forms.GroupBox gbRegister;
+        private System.Windows.Forms.Label lblUsername;
+        private System.Windows.Forms.TextBox txtUsername;
+        private System.Windows.Forms.Label lblPassword;
+        private System.Windows.Forms.TextBox txtPassword;
+        private System.Windows.Forms.Label lblSubReg;
+        private System.Windows.Forms.TextBox txtSubscription;
+        private System.Windows.Forms.Button btnRegister;
+        private System.Windows.Forms.Button btnUserLogin;
 
         /// <summary>
         /// Clean up any resources being used.
@@ -47,6 +56,16 @@
             this.lblHwid = new System.Windows.Forms.Label();
             this.txtHwid = new System.Windows.Forms.TextBox();
             this.lblInfo = new System.Windows.Forms.Label();
+            this.gbRegister = new System.Windows.Forms.GroupBox();
+            this.lblUsername = new System.Windows.Forms.Label();
+            this.txtUsername = new System.Windows.Forms.TextBox();
+            this.lblPassword = new System.Windows.Forms.Label();
+            this.txtPassword = new System.Windows.Forms.TextBox();
+            this.lblSubReg = new System.Windows.Forms.Label();
+            this.txtSubscription = new System.Windows.Forms.TextBox();
+            this.btnRegister = new System.Windows.Forms.Button();
+            this.btnUserLogin = new System.Windows.Forms.Button();
+            this.gbRegister.SuspendLayout();
             this.SuspendLayout();
             // 
             // lblTitle
@@ -137,24 +156,130 @@
             this.lblStatus.TabIndex = 7;
             this.lblStatus.Text = "Status: initializing...";
             // 
+            // gbRegister
+            // 
+            this.gbRegister.Controls.Add(this.lblUsername);
+            this.gbRegister.Controls.Add(this.txtUsername);
+            this.gbRegister.Controls.Add(this.lblPassword);
+            this.gbRegister.Controls.Add(this.txtPassword);
+            this.gbRegister.Controls.Add(this.lblSubReg);
+            this.gbRegister.Controls.Add(this.txtSubscription);
+            this.gbRegister.Controls.Add(this.btnRegister);
+            this.gbRegister.Controls.Add(this.btnUserLogin);
+            this.gbRegister.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
+            this.gbRegister.Location = new System.Drawing.Point(20, 210);
+            this.gbRegister.Name = "gbRegister";
+            this.gbRegister.Size = new System.Drawing.Size(406, 112);
+            this.gbRegister.TabIndex = 8;
+            this.gbRegister.TabStop = false;
+            this.gbRegister.Text = "Register / Login — 3 fields username/password/key (hwid_lock true, sub optional default)";
+            // 
+            // lblUsername
+            // 
+            this.lblUsername.AutoSize = true;
+            this.lblUsername.Font = new System.Drawing.Font("Segoe UI", 7F);
+            this.lblUsername.Location = new System.Drawing.Point(12, 28);
+            this.lblUsername.Name = "lblUsername";
+            this.lblUsername.Size = new System.Drawing.Size(62, 15);
+            this.lblUsername.TabIndex = 0;
+            this.lblUsername.Text = "Username";
+            // 
+            // txtUsername
+            // 
+            this.txtUsername.Font = new System.Drawing.Font("Consolas", 8F);
+            this.txtUsername.Location = new System.Drawing.Point(12, 44);
+            this.txtUsername.Name = "txtUsername";
+            this.txtUsername.Size = new System.Drawing.Size(118, 23);
+            this.txtUsername.TabIndex = 1;
+            this.txtUsername.Text = "testuser1";
+            // 
+            // lblPassword
+            // 
+            this.lblPassword.AutoSize = true;
+            this.lblPassword.Font = new System.Drawing.Font("Segoe UI", 7F);
+            this.lblPassword.Location = new System.Drawing.Point(140, 28);
+            this.lblPassword.Name = "lblPassword";
+            this.lblPassword.Size = new System.Drawing.Size(58, 15);
+            this.lblPassword.TabIndex = 2;
+            this.lblPassword.Text = "Password";
+            // 
+            // txtPassword
+            // 
+            this.txtPassword.Font = new System.Drawing.Font("Consolas", 8F);
+            this.txtPassword.Location = new System.Drawing.Point(140, 44);
+            this.txtPassword.Name = "txtPassword";
+            this.txtPassword.Size = new System.Drawing.Size(118, 23);
+            this.txtPassword.TabIndex = 2;
+            this.txtPassword.UseSystemPasswordChar = true;
+            this.txtPassword.Text = "pass1234";
+            // 
+            // lblSubReg
+            // 
+            this.lblSubReg.AutoSize = true;
+            this.lblSubReg.Font = new System.Drawing.Font("Segoe UI", 7F);
+            this.lblSubReg.Location = new System.Drawing.Point(268, 28);
+            this.lblSubReg.Name = "lblSubReg";
+            this.lblSubReg.Size = new System.Drawing.Size(74, 15);
+            this.lblSubReg.TabIndex = 3;
+            this.lblSubReg.Text = "Subscription";
+            // 
+            // txtSubscription
+            // 
+            this.txtSubscription.Font = new System.Drawing.Font("Consolas", 8F);
+            this.txtSubscription.Location = new System.Drawing.Point(268, 44);
+            this.txtSubscription.Name = "txtSubscription";
+            this.txtSubscription.Size = new System.Drawing.Size(124, 23);
+            this.txtSubscription.TabIndex = 3;
+            this.txtSubscription.Text = "default";
+            // 
+            // btnRegister
+            // 
+            this.btnRegister.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(152)))), ((int)(((byte)(219)))));
+            this.btnRegister.FlatAppearance.BorderSize = 0;
+            this.btnRegister.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnRegister.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
+            this.btnRegister.ForeColor = System.Drawing.Color.White;
+            this.btnRegister.Location = new System.Drawing.Point(140, 76);
+            this.btnRegister.Name = "btnRegister";
+            this.btnRegister.Size = new System.Drawing.Size(118, 24);
+            this.btnRegister.TabIndex = 4;
+            this.btnRegister.Text = "Register (key)";
+            this.btnRegister.UseVisualStyleBackColor = false;
+            this.btnRegister.Click += new System.EventHandler(this.btnRegister_Click);
+            // 
+            // btnUserLogin
+            // 
+            this.btnUserLogin.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(128)))), ((int)(((byte)(0)))));
+            this.btnUserLogin.FlatAppearance.BorderSize = 0;
+            this.btnUserLogin.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnUserLogin.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
+            this.btnUserLogin.ForeColor = System.Drawing.Color.White;
+            this.btnUserLogin.Location = new System.Drawing.Point(268, 76);
+            this.btnUserLogin.Name = "btnUserLogin";
+            this.btnUserLogin.Size = new System.Drawing.Size(124, 24);
+            this.btnUserLogin.TabIndex = 5;
+            this.btnUserLogin.Text = "Login (user)";
+            this.btnUserLogin.UseVisualStyleBackColor = false;
+            this.btnUserLogin.Click += new System.EventHandler(this.btnUserLogin_Click);
+            // 
             // lblInfo
             // 
             this.lblInfo.AutoSize = true;
             this.lblInfo.Font = new System.Drawing.Font("Segoe UI", 6.5F);
             this.lblInfo.ForeColor = System.Drawing.Color.Gray;
-            this.lblInfo.Location = new System.Drawing.Point(20, 216);
+            this.lblInfo.Location = new System.Drawing.Point(20, 330);
             this.lblInfo.Name = "lblInfo";
-            this.lblInfo.Size = new System.Drawing.Size(366, 12);
-            this.lblInfo.TabIndex = 8;
-            this.lblInfo.Text = "App: raff2  •  Version: 2.5  •  API: http://localhost:8000  •  Change in Form1.cs";
+            this.lblInfo.Size = new System.Drawing.Size(381, 12);
+            this.lblInfo.TabIndex = 9;
+            this.lblInfo.Text = "App: raff2  •  Version: 2.5  •  API: http://localhost:8000  •  Change in Form1.cs  •  Sub: default lvl1";
             // 
             // Form1
             // 
-            this.AcceptButton = this.btnLogin;
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.White;
-            this.ClientSize = new System.Drawing.Size(448, 242);
+            this.ClientSize = new System.Drawing.Size(448, 352);
             this.Controls.Add(this.lblInfo);
+            this.Controls.Add(this.gbRegister);
             this.Controls.Add(this.lblStatus);
             this.Controls.Add(this.btnLogin);
             this.Controls.Add(this.txtKey);
@@ -167,8 +292,10 @@
             this.MaximizeBox = false;
             this.Name = "Form1";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "ELLEN AUTH — Simple — raff2 v2.5";
+            this.Text = "ELLEN AUTH — Simple — raff2 v2.5 — Users+Subs";
             this.Load += new System.EventHandler(this.Form1_Load);
+            this.gbRegister.ResumeLayout(false);
+            this.gbRegister.PerformLayout();
             this.ResumeLayout(false);
             this.PerformLayout();
         }

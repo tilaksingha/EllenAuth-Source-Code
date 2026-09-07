@@ -21,7 +21,7 @@ namespace EllenAuth
                 string hwid = EllenAuth.GetHWID();
                 txtHwid.Text = hwid;
                 Log($"[HWID] {hwid} (WindowsIdentity SID, per-key hwid_lock)");
-                Log($"[ELLEN AUTH] Project Raff v2.3 — copy 4 from /details: app name + client id/secret/version");
+                Log($"[ELLEN AUTH] Project Raff v2.3 — subs default/vip + users (username/password) + per-key hwid_lock");
             }
             catch (Exception ex)
             {
@@ -81,9 +81,8 @@ namespace EllenAuth
                 bool ok = await auth.InitAsync();
                 if (ok)
                 {
-                    SetStatus("Init OK — now Go with RAFF-XXXX", Color.FromArgb(0, 128, 0));
+                    SetStatus("Init OK — now Go with RAFF-XXXX or Register/Login user", Color.FromArgb(0, 128, 0));
                     Log("[OK] Init OK — server version matches");
-                    // Also show in UI that init is done
                 }
             }
             catch (EllenAuthException ex)
@@ -124,19 +123,18 @@ namespace EllenAuth
 
                 var doc = await auth.LicenseAsync(key);
                 string msg = doc.RootElement.GetProperty("message").GetString();
-                Log($"[OK] {msg} — level {doc.RootElement.GetProperty("info").GetProperty("level").GetInt32()}");
+                var info = doc.RootElement.GetProperty("info");
+                int lvl = info.TryGetProperty("level", out var lv) ? lv.GetInt32() : 1;
+                string sub = info.TryGetProperty("subscription", out var s) ? s.GetString() : "default";
+                Log($"[OK] {msg} — level {lvl} sub {sub}");
 
                 bool valid = await auth.ValidateAsync();
                 if (valid)
                 {
-                    SetStatus("✓ License valid — access granted (per-key hwid_lock respected)", Color.FromArgb(0, 128, 0));
+                    SetStatus($"✓ License valid — sub {sub} lvl {lvl} (per-key hwid_lock)", Color.FromArgb(0, 128, 0));
                     Log("[OK] Validate OK — session valid");
-                    // Example: fetch var
-                    // string var = await auth.VarAsync("announcement");
-                    // Log($"[VAR] {var}");
-
                     MessageBox.Show(
-                        $"✓ ELLEN AUTH — License Valid\n\nKey: {key}\nHWID: {txtHwid.Text}\nSession: {auth.SessionToken?.Substring(0,12)}...\n\nThis Windows Forms app can now run protected code.",
+                        $"✓ ELLEN AUTH — License Valid\n\nKey: {key}\nHWID: {txtHwid.Text}\nSession: {auth.SessionToken?.Substring(0,12)}...\nSub: {sub} Level {lvl}\n\nThis Windows Forms app can now run protected code.",
                         "ELLEN AUTH — Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
@@ -148,7 +146,6 @@ namespace EllenAuth
             {
                 SetStatus($"Failed: {ex.Message}", Color.Red);
                 Log($"[FAIL] {ex.Message}");
-                // Per-key hwid_lock handling: show if HWID mismatch
                 if (ex.Message.ToLower().Contains("hwid"))
                     MessageBox.Show($"{ex.Message}\n\nThis key has hwid_lock=true (per-key). Use /key-reset-hwid or create key with hwid_lock False.", "ELLEN AUTH — HWID", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 else
@@ -161,6 +158,79 @@ namespace EllenAuth
                 MessageBox.Show(ex.Message, "ELLEN AUTH — Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { btnLogin.Enabled = true; }
+        }
+
+        private async void btnRegister_Click(object sender, EventArgs e)
+        {
+            string username = txtUsername.Text.Trim();
+            string password = txtPassword.Text;
+            string key = txtLicense.Text.Trim();
+            string sub = txtSubscription.Text.Trim();
+            if (string.IsNullOrWhiteSpace(sub)) sub = "default";
+            if (username.Length < 3) { MessageBox.Show("Enter username 3-32", "ELLEN AUTH", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (password.Length < 4) { MessageBox.Show("Enter password 4-64", "ELLEN AUTH", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (string.IsNullOrWhiteSpace(key) || !key.StartsWith("RAFF-")) { MessageBox.Show("Enter RAFF-XXXX key from /key-create to register (3 fields username/password/key)", "ELLEN AUTH", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            try
+            {
+                btnRegister.Enabled = false;
+                SetStatus($"Registering {username} with key {key.Substring(0,8)}... sub {sub}", Color.Gray);
+                Log($"[REGISTER] user {username} key {key.Substring(0,8)}... sub {sub} hwid {txtHwid.Text.Substring(0,12)}...");
+                if (auth == null) { auth = BuildAuth(); await auth.InitAsync(); }
+                var doc = await auth.RegisterAsync(username, password, key, null, sub == "default" ? null : sub);
+                SetStatus($"✓ Registered {username} — sub {sub}", Color.FromArgb(0, 128, 0));
+                Log($"[OK] Registered {username} sub {sub}");
+                MessageBox.Show($"✓ Registered\n\nUser: {username}\nKey: {key}\nSub: {sub}\nHWID: {txtHwid.Text}\nSession: {auth.SessionToken?.Substring(0,12)}...", "ELLEN AUTH — Registered", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (EllenAuthException ex)
+            {
+                SetStatus($"Register failed: {ex.Message}", Color.Red);
+                Log($"[FAIL] {ex.Message}");
+                MessageBox.Show(ex.Message, "ELLEN AUTH — Register Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"Error: {ex.Message}", Color.Red);
+                Log($"[ERR] {ex.Message}");
+                MessageBox.Show(ex.Message, "ELLEN AUTH — Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { btnRegister.Enabled = true; }
+        }
+
+        private async void btnUserLogin_Click(object sender, EventArgs e)
+        {
+            string username = txtUsername.Text.Trim();
+            string password = txtPassword.Text;
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            {
+                MessageBox.Show("Enter username & password", "ELLEN AUTH", MessageBoxButtons.OK, MessageBoxIcon.Warning); return;
+            }
+            try
+            {
+                btnUserLogin.Enabled = false;
+                SetStatus($"Login {username} ...", Color.Gray);
+                Log($"[LOGIN] user {username} hwid {txtHwid.Text.Substring(0,12)}...");
+                if (auth == null) { auth = BuildAuth(); await auth.InitAsync(); }
+                var doc = await auth.LoginAsync(username, password);
+                var info = doc.RootElement.TryGetProperty("info", out var inf) ? inf : doc.RootElement;
+                string sub = info.TryGetProperty("subscription", out var s) ? s.GetString() : "default";
+                int lvl = info.TryGetProperty("level", out var lv) ? lv.GetInt32() : 1;
+                SetStatus($"✓ User login OK — {username} sub {sub} lvl {lvl}", Color.FromArgb(0, 128, 0));
+                Log($"[OK] Login {username} sub {sub}");
+                MessageBox.Show($"✓ User Login Success\n\nUser: {username}\nSub: {sub} Level {lvl}\nHWID: {txtHwid.Text}\nSession: {auth.SessionToken?.Substring(0,12)}...", "ELLEN AUTH — User Login", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (EllenAuthException ex)
+            {
+                SetStatus($"Login failed: {ex.Message}", Color.Red);
+                Log($"[FAIL] {ex.Message}");
+                MessageBox.Show(ex.Message, "ELLEN AUTH — Login Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"Error: {ex.Message}", Color.Red);
+                Log($"[ERR] {ex.Message}");
+                MessageBox.Show(ex.Message, "ELLEN AUTH — Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { btnUserLogin.Enabled = true; }
         }
 
         private void linkInvite_Click(object sender, EventArgs e)

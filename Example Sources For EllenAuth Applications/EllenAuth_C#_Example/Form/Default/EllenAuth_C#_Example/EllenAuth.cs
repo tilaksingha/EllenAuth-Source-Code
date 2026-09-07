@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -131,14 +132,22 @@ namespace EllenAuth
             }
         }
 
-        // Optional: Register / Login (mirrors KeyAuth.cs: register/login)
-        public async Task<JsonDocument> RegisterAsync(string username, string password, string key, string hwid = null)
+        // Optional: Register / Login (mirrors KeyAuth.cs: register/login) — now with subscription (default 'default' level 1 if not given)
+        public async Task<JsonDocument> RegisterAsync(string username, string password, string key, string hwid = null, string subscription = null)
         {
             if (string.IsNullOrWhiteSpace(hwid)) hwid = GetHWID();
             var url = $"{apiUrl}/api/v1/{name}/register";
-            var payload = new { username = username, pass = password, key = key, hwid = hwid, ownerid = ownerid };
-            var json = JsonSerializer.Serialize(payload);
-            var res = await http.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"));
+            var payload = new Dictionary<string, object>
+            {
+                ["username"] = username,
+                ["pass"] = password,
+                ["key"] = key,
+                ["hwid"] = hwid,
+                ["ownerid"] = ownerid
+            };
+            if (!string.IsNullOrWhiteSpace(subscription)) payload["subscription"] = subscription;
+            var json2 = JsonSerializer.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(json2, Encoding.UTF8, "application/json"));
             var body = await res.Content.ReadAsStringAsync();
             var doc = JsonDocument.Parse(body);
             if (res.IsSuccessStatusCode && doc.RootElement.GetProperty("success").GetBoolean())
