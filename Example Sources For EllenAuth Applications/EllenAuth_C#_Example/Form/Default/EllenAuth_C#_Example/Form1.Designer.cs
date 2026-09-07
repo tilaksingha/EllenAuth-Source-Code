@@ -99,9 +99,10 @@ namespace EllenAuth
             this.lblSub.ForeColor = System.Drawing.Color.Gray;
             this.lblSub.Location = new System.Drawing.Point(20, 44);
             this.lblSub.Name = "lblSub";
-            this.lblSub.Size = new System.Drawing.Size(532, 19);
+            this.lblSub.Size = new System.Drawing.Size(551, 19);
             this.lblSub.TabIndex = 1;
-            this.lblSub.Text = "Project Raff  •  WindowsIdentity HWID  •  Per-key hwid_lock  •  Subs default/vip  •  Users";
+            this.lblSub.Text = "Project Raff  •  WindowsIdentity HWID  •  Per-key hwid_lock  •  Subs default/vip " +
+    " •  Users";
             // 
             // gbConfig
             // 
@@ -239,7 +240,7 @@ namespace EllenAuth
             this.lblHwid.AutoSize = true;
             this.lblHwid.Font = new System.Drawing.Font("Segoe UI", 7F);
             this.lblHwid.ForeColor = System.Drawing.Color.Gray;
-            this.lblHwid.Location = new System.Drawing.Point(14, 28);
+            this.lblHwid.Location = new System.Drawing.Point(14, 83);
             this.lblHwid.Name = "lblHwid";
             this.lblHwid.Size = new System.Drawing.Size(68, 15);
             this.lblHwid.TabIndex = 0;
@@ -326,7 +327,7 @@ namespace EllenAuth
             this.lblUsername.Font = new System.Drawing.Font("Segoe UI", 7F);
             this.lblUsername.Location = new System.Drawing.Point(14, 30);
             this.lblUsername.Name = "lblUsername";
-            this.lblUsername.Size = new System.Drawing.Size(62, 15);
+            this.lblUsername.Size = new System.Drawing.Size(60, 15);
             this.lblUsername.TabIndex = 0;
             this.lblUsername.Text = "Username";
             // 
@@ -345,7 +346,7 @@ namespace EllenAuth
             this.lblPassword.Font = new System.Drawing.Font("Segoe UI", 7F);
             this.lblPassword.Location = new System.Drawing.Point(14, 58);
             this.lblPassword.Name = "lblPassword";
-            this.lblPassword.Size = new System.Drawing.Size(58, 15);
+            this.lblPassword.Size = new System.Drawing.Size(57, 15);
             this.lblPassword.TabIndex = 2;
             this.lblPassword.Text = "Password";
             // 
@@ -356,8 +357,8 @@ namespace EllenAuth
             this.txtPassword.Name = "txtPassword";
             this.txtPassword.Size = new System.Drawing.Size(118, 23);
             this.txtPassword.TabIndex = 2;
-            this.txtPassword.UseSystemPasswordChar = true;
             this.txtPassword.Text = "pass1234";
+            this.txtPassword.UseSystemPasswordChar = true;
             // 
             // lblSubscription
             // 
@@ -365,7 +366,7 @@ namespace EllenAuth
             this.lblSubscription.Font = new System.Drawing.Font("Segoe UI", 7F);
             this.lblSubscription.Location = new System.Drawing.Point(14, 86);
             this.lblSubscription.Name = "lblSubscription";
-            this.lblSubscription.Size = new System.Drawing.Size(74, 15);
+            this.lblSubscription.Size = new System.Drawing.Size(73, 15);
             this.lblSubscription.TabIndex = 3;
             this.lblSubscription.Text = "Subscription";
             // 
@@ -413,7 +414,7 @@ namespace EllenAuth
             this.lblStatus.ForeColor = System.Drawing.Color.Gray;
             this.lblStatus.Location = new System.Drawing.Point(18, 484);
             this.lblStatus.Name = "lblStatus";
-            this.lblStatus.Size = new System.Drawing.Size(347, 20);
+            this.lblStatus.Size = new System.Drawing.Size(472, 20);
             this.lblStatus.TabIndex = 5;
             this.lblStatus.Text = "Status: idle — copy from /details, then Init → Go → Register/Login";
             // 

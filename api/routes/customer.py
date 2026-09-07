@@ -128,6 +128,69 @@ async def get_var(app_name: str, payload: dict, request: Request, x_owner_id: st
             raise HTTPException(status_code=401, detail="Invalid or expired session")
     return {"success": True, "message": "Var fetched", "data": {"var_id": var["var_id"], "value": var["value"]}}
 
+# Parity with KeyAuth: setvar/getvar (per-user, requires session) and fetchStats
+@router.post("/{app_name}/setvar")
+async def set_user_var(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
+    var = payload.get("var")
+    data = payload.get("data")
+    session_token = payload.get("session_token") or payload.get("sessionid")
+    if not var or data is None: raise HTTPException(status_code=400, detail="var and data required")
+    if not session_token: raise HTTPException(status_code=401, detail="session_token required")
+    ownerid = payload.get("ownerid") or x_owner_id
+    app = await resolve_app(app_name, ownerid, x_app_secret)
+    sess = await get_session(session_token, app_name, app["ownerid"])
+    if not sess or not sess.get("validated") or is_expired(sess.get("expires_at")):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    # store per-user var keyed by hwid (WindowsIdentity SID) from session
+    hwid = sess.get("hwid") or "unknown"
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        await get_mongo()["user_vars"].update_one(
+            {"app_name": app_name, "ownerid": app["ownerid"], "hwid": hwid, "var": var},
+            {"$set": {"data": data, "updated_at": datetime.now(timezone.utc)}, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+            upsert=True
+        )
+        return {"success": True, "message": "Var set"}
+    else:
+        raise HTTPException(status_code=501, detail="Mongo required for setvar")
+
+@router.post("/{app_name}/getvar")
+async def get_user_var(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
+    var = payload.get("var")
+    session_token = payload.get("session_token") or payload.get("sessionid")
+    if not var: raise HTTPException(status_code=400, detail="var required")
+    if not session_token: raise HTTPException(status_code=401, detail="session_token required")
+    ownerid = payload.get("ownerid") or x_owner_id
+    app = await resolve_app(app_name, ownerid, x_app_secret)
+    sess = await get_session(session_token, app_name, app["ownerid"])
+    if not sess or not sess.get("validated") or is_expired(sess.get("expires_at")):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    hwid = sess.get("hwid") or "unknown"
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        doc = await get_mongo()["user_vars"].find_one({"app_name": app_name, "ownerid": app["ownerid"], "hwid": hwid, "var": var})
+        if not doc: raise HTTPException(status_code=404, detail="Var not found")
+        return {"success": True, "response": doc["data"], "message": doc["data"]}
+    else:
+        raise HTTPException(status_code=501, detail="Mongo required")
+
+@router.post("/{app_name}/fetchStats")
+async def fetch_stats(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
+    # parity with KeyAuth fetchStats — requires valid init (ownerid/secret) but no session
+    ownerid = payload.get("ownerid") or x_owner_id
+    secret = payload.get("secret") or x_app_secret
+    app = await resolve_app(app_name, ownerid, secret)
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        m = get_mongo()
+        numUsers = await m.users.count_documents({"app_name": app_name, "ownerid": app["ownerid"]})
+        numKeys = await m.licenses.count_documents({"app_name": app_name, "ownerid": app["ownerid"]})
+        # online = sessions validated and not expired
+        online = await m.sessions.count_documents({"app_name": app_name, "ownerid": app["ownerid"], "validated": True})
+        return {"success": True, "message": "Stats fetched", "appinfo": {"numUsers": str(numUsers), "numOnlineUsers": str(online), "numKeys": str(numKeys), "version": app["version"], "customerPanelLink": "", "downloadLink": ""}}
+    else:
+        return {"success": True, "message": "Stats fetched", "appinfo": {"numUsers": "0", "numOnlineUsers": "0", "numKeys": "0", "version": app["version"]}}
+
 @router.post("/{app_name}/session/validate")
 async def validate_session(app_name: str, payload: dict, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
     token = payload.get("session_token") or payload.get("sessionid")

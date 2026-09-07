@@ -75,7 +75,7 @@
             this.lblTitle.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(106)))), ((int)(((byte)(13)))), ((int)(((byte)(173)))));
             this.lblTitle.Location = new System.Drawing.Point(18, 14);
             this.lblTitle.Name = "lblTitle";
-            this.lblTitle.Size = new System.Drawing.Size(267, 32);
+            this.lblTitle.Size = new System.Drawing.Size(271, 32);
             this.lblTitle.TabIndex = 0;
             this.lblTitle.Text = "ELLEN AUTH — Simple";
             // 
@@ -86,31 +86,9 @@
             this.lblSub.ForeColor = System.Drawing.Color.Gray;
             this.lblSub.Location = new System.Drawing.Point(20, 44);
             this.lblSub.Name = "lblSub";
-            this.lblSub.Size = new System.Drawing.Size(341, 17);
+            this.lblSub.Size = new System.Drawing.Size(380, 17);
             this.lblSub.TabIndex = 1;
             this.lblSub.Text = "raff2 v2.5  •  owner TOUPPMTMC6  •  hardcoded  •  init on load";
-            // 
-            // lblHwid
-            // 
-            this.lblHwid.AutoSize = true;
-            this.lblHwid.Font = new System.Drawing.Font("Segoe UI", 7F);
-            this.lblHwid.ForeColor = System.Drawing.Color.Gray;
-            this.lblHwid.Location = new System.Drawing.Point(20, 72);
-            this.lblHwid.Name = "lblHwid";
-            this.lblHwid.Size = new System.Drawing.Size(37, 15);
-            this.lblHwid.TabIndex = 2;
-            this.lblHwid.Text = "HWID";
-            // 
-            // txtHwid
-            // 
-            this.txtHwid.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(245)))), ((int)(((byte)(245)))), ((int)(((byte)(245)))));
-            this.txtHwid.Font = new System.Drawing.Font("Consolas", 7F);
-            this.txtHwid.Location = new System.Drawing.Point(62, 70);
-            this.txtHwid.Name = "txtHwid";
-            this.txtHwid.ReadOnly = true;
-            this.txtHwid.Size = new System.Drawing.Size(364, 21);
-            this.txtHwid.TabIndex = 3;
-            this.txtHwid.TabStop = false;
             // 
             // lblKey
             // 
@@ -118,7 +96,7 @@
             this.lblKey.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
             this.lblKey.Location = new System.Drawing.Point(20, 108);
             this.lblKey.Name = "lblKey";
-            this.lblKey.Size = new System.Drawing.Size(91, 20);
+            this.lblKey.Size = new System.Drawing.Size(90, 20);
             this.lblKey.TabIndex = 4;
             this.lblKey.Text = "License Key";
             // 
@@ -156,6 +134,40 @@
             this.lblStatus.TabIndex = 7;
             this.lblStatus.Text = "Status: initializing...";
             // 
+            // lblHwid
+            // 
+            this.lblHwid.AutoSize = true;
+            this.lblHwid.Font = new System.Drawing.Font("Segoe UI", 7F);
+            this.lblHwid.ForeColor = System.Drawing.Color.Gray;
+            this.lblHwid.Location = new System.Drawing.Point(20, 72);
+            this.lblHwid.Name = "lblHwid";
+            this.lblHwid.Size = new System.Drawing.Size(38, 15);
+            this.lblHwid.TabIndex = 2;
+            this.lblHwid.Text = "HWID";
+            // 
+            // txtHwid
+            // 
+            this.txtHwid.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(245)))), ((int)(((byte)(245)))), ((int)(((byte)(245)))));
+            this.txtHwid.Font = new System.Drawing.Font("Consolas", 7F);
+            this.txtHwid.Location = new System.Drawing.Point(62, 70);
+            this.txtHwid.Name = "txtHwid";
+            this.txtHwid.ReadOnly = true;
+            this.txtHwid.Size = new System.Drawing.Size(364, 21);
+            this.txtHwid.TabIndex = 3;
+            this.txtHwid.TabStop = false;
+            // 
+            // lblInfo
+            // 
+            this.lblInfo.AutoSize = true;
+            this.lblInfo.Font = new System.Drawing.Font("Segoe UI", 6.5F);
+            this.lblInfo.ForeColor = System.Drawing.Color.Gray;
+            this.lblInfo.Location = new System.Drawing.Point(20, 437);
+            this.lblInfo.Name = "lblInfo";
+            this.lblInfo.Size = new System.Drawing.Size(494, 13);
+            this.lblInfo.TabIndex = 9;
+            this.lblInfo.Text = "App: raff2  •  Version: 2.5  •  API: http://localhost:8000  •  Change in Form1.cs" +
+    "  •  Sub: default lvl1";
+            // 
             // gbRegister
             // 
             this.gbRegister.Controls.Add(this.lblUsername);
@@ -169,25 +181,26 @@
             this.gbRegister.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
             this.gbRegister.Location = new System.Drawing.Point(20, 210);
             this.gbRegister.Name = "gbRegister";
-            this.gbRegister.Size = new System.Drawing.Size(406, 112);
+            this.gbRegister.Size = new System.Drawing.Size(461, 192);
             this.gbRegister.TabIndex = 8;
             this.gbRegister.TabStop = false;
-            this.gbRegister.Text = "Register / Login — 3 fields username/password/key (hwid_lock true, sub optional default)";
+            this.gbRegister.Text = "Register / Login — 3 fields username/password/key (hwid_lock true, sub optional d" +
+    "efault)";
             // 
             // lblUsername
             // 
             this.lblUsername.AutoSize = true;
             this.lblUsername.Font = new System.Drawing.Font("Segoe UI", 7F);
-            this.lblUsername.Location = new System.Drawing.Point(12, 28);
+            this.lblUsername.Location = new System.Drawing.Point(12, 59);
             this.lblUsername.Name = "lblUsername";
-            this.lblUsername.Size = new System.Drawing.Size(62, 15);
+            this.lblUsername.Size = new System.Drawing.Size(60, 15);
             this.lblUsername.TabIndex = 0;
             this.lblUsername.Text = "Username";
             // 
             // txtUsername
             // 
             this.txtUsername.Font = new System.Drawing.Font("Consolas", 8F);
-            this.txtUsername.Location = new System.Drawing.Point(12, 44);
+            this.txtUsername.Location = new System.Drawing.Point(12, 75);
             this.txtUsername.Name = "txtUsername";
             this.txtUsername.Size = new System.Drawing.Size(118, 23);
             this.txtUsername.TabIndex = 1;
@@ -197,36 +210,36 @@
             // 
             this.lblPassword.AutoSize = true;
             this.lblPassword.Font = new System.Drawing.Font("Segoe UI", 7F);
-            this.lblPassword.Location = new System.Drawing.Point(140, 28);
+            this.lblPassword.Location = new System.Drawing.Point(140, 59);
             this.lblPassword.Name = "lblPassword";
-            this.lblPassword.Size = new System.Drawing.Size(58, 15);
+            this.lblPassword.Size = new System.Drawing.Size(57, 15);
             this.lblPassword.TabIndex = 2;
             this.lblPassword.Text = "Password";
             // 
             // txtPassword
             // 
             this.txtPassword.Font = new System.Drawing.Font("Consolas", 8F);
-            this.txtPassword.Location = new System.Drawing.Point(140, 44);
+            this.txtPassword.Location = new System.Drawing.Point(140, 75);
             this.txtPassword.Name = "txtPassword";
             this.txtPassword.Size = new System.Drawing.Size(118, 23);
             this.txtPassword.TabIndex = 2;
-            this.txtPassword.UseSystemPasswordChar = true;
             this.txtPassword.Text = "pass1234";
+            this.txtPassword.UseSystemPasswordChar = true;
             // 
             // lblSubReg
             // 
             this.lblSubReg.AutoSize = true;
             this.lblSubReg.Font = new System.Drawing.Font("Segoe UI", 7F);
-            this.lblSubReg.Location = new System.Drawing.Point(268, 28);
+            this.lblSubReg.Location = new System.Drawing.Point(268, 59);
             this.lblSubReg.Name = "lblSubReg";
-            this.lblSubReg.Size = new System.Drawing.Size(74, 15);
+            this.lblSubReg.Size = new System.Drawing.Size(73, 15);
             this.lblSubReg.TabIndex = 3;
             this.lblSubReg.Text = "Subscription";
             // 
             // txtSubscription
             // 
             this.txtSubscription.Font = new System.Drawing.Font("Consolas", 8F);
-            this.txtSubscription.Location = new System.Drawing.Point(268, 44);
+            this.txtSubscription.Location = new System.Drawing.Point(268, 75);
             this.txtSubscription.Name = "txtSubscription";
             this.txtSubscription.Size = new System.Drawing.Size(124, 23);
             this.txtSubscription.TabIndex = 3;
@@ -239,7 +252,7 @@
             this.btnRegister.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnRegister.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
             this.btnRegister.ForeColor = System.Drawing.Color.White;
-            this.btnRegister.Location = new System.Drawing.Point(140, 76);
+            this.btnRegister.Location = new System.Drawing.Point(140, 107);
             this.btnRegister.Name = "btnRegister";
             this.btnRegister.Size = new System.Drawing.Size(118, 24);
             this.btnRegister.TabIndex = 4;
@@ -254,7 +267,7 @@
             this.btnUserLogin.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnUserLogin.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
             this.btnUserLogin.ForeColor = System.Drawing.Color.White;
-            this.btnUserLogin.Location = new System.Drawing.Point(268, 76);
+            this.btnUserLogin.Location = new System.Drawing.Point(268, 107);
             this.btnUserLogin.Name = "btnUserLogin";
             this.btnUserLogin.Size = new System.Drawing.Size(124, 24);
             this.btnUserLogin.TabIndex = 5;
@@ -262,22 +275,12 @@
             this.btnUserLogin.UseVisualStyleBackColor = false;
             this.btnUserLogin.Click += new System.EventHandler(this.btnUserLogin_Click);
             // 
-            // lblInfo
-            // 
-            this.lblInfo.AutoSize = true;
-            this.lblInfo.Font = new System.Drawing.Font("Segoe UI", 6.5F);
-            this.lblInfo.ForeColor = System.Drawing.Color.Gray;
-            this.lblInfo.Location = new System.Drawing.Point(20, 330);
-            this.lblInfo.Name = "lblInfo";
-            this.lblInfo.Size = new System.Drawing.Size(381, 12);
-            this.lblInfo.TabIndex = 9;
-            this.lblInfo.Text = "App: raff2  •  Version: 2.5  •  API: http://localhost:8000  •  Change in Form1.cs  •  Sub: default lvl1";
-            // 
             // Form1
             // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(8F, 16F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.White;
-            this.ClientSize = new System.Drawing.Size(448, 352);
+            this.ClientSize = new System.Drawing.Size(528, 459);
             this.Controls.Add(this.lblInfo);
             this.Controls.Add(this.gbRegister);
             this.Controls.Add(this.lblStatus);
@@ -298,6 +301,7 @@
             this.gbRegister.PerformLayout();
             this.ResumeLayout(false);
             this.PerformLayout();
+
         }
 
         #endregion

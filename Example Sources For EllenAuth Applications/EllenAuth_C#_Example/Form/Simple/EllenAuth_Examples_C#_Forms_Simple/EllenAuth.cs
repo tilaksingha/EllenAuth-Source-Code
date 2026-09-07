@@ -125,12 +125,106 @@ namespace EllenAuth
                     SessionToken = tok.ToString();
                 else if (dict != null && dict.TryGetValue("sessionToken", out tok) && tok != null)
                     SessionToken = tok.ToString();
-
+                // store expiry for expirydaysleft parity
+                try
+                {
+                    if (dict != null && dict.TryGetValue("info", out var inf) && inf is Dictionary<string, object> d && d.TryGetValue("expires_at", out var exp) && exp != null)
+                    {
+                        if (DateTime.TryParse(exp.ToString(), out var dt)) { Expiry = dt; user_data.subscriptions = new System.Collections.Generic.List<Data> { new Data { subscription = d.TryGetValue("subscription", out var s) ? s?.ToString() : "default", expiry = ((DateTimeOffset)dt).ToUnixTimeSeconds().ToString() } }; }
+                    }
+                } catch { }
                 return dict;
             }
 
             string detail = ExtractString(dict, "detail") ?? ExtractString(dict, "message") ?? body;
             throw new EllenAuthException($"License failed: {detail}");
+        }
+
+        public DateTime? Expiry { get; private set; }
+        public app_data_class app_data = new app_data_class();
+        public user_data_class user_data = new user_data_class();
+        public class app_data_class { public string numUsers { get; set; } public string numOnlineUsers { get; set; } public string numKeys { get; set; } public string version { get; set; } }
+        public class user_data_class { public string username { get; set; } public string hwid { get; set; } public System.Collections.Generic.List<Data> subscriptions { get; set; } = new System.Collections.Generic.List<Data>(); }
+        public class Data { public string subscription { get; set; } public string expiry { get; set; } }
+
+        private void EnsureInit() { if (!Initialized) throw new EllenAuthException("Call InitAsync first"); }
+
+        public string expirydaysleft(string type, int subscription = 0)
+        {
+            EnsureInit();
+            DateTime? expiry = Expiry;
+            if (user_data?.subscriptions != null && subscription >= 0 && subscription < user_data.subscriptions.Count)
+            {
+                if (long.TryParse(user_data.subscriptions[subscription].expiry, out var unix))
+                    expiry = DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime;
+            }
+            if (expiry == null) return "0";
+            TimeSpan diff = expiry.Value.ToLocalTime() - DateTime.Now;
+            switch (type.ToLower())
+            {
+                case "months": return ((int)(diff.TotalDays / 30)).ToString();
+                case "days": return ((int)diff.TotalDays).ToString();
+                case "hours": return ((int)diff.TotalHours).ToString();
+                default: return ((int)diff.TotalDays).ToString();
+            }
+        }
+
+        public async Task<bool> setvar(string var, string data)
+        {
+            EnsureInit();
+            if (string.IsNullOrEmpty(SessionToken)) throw new EllenAuthException("Not logged in");
+            var url = $"{apiUrl}/api/v1/{name}/setvar";
+            var payload = new Dictionary<string, object> { ["var"] = var, ["data"] = data, ["session_token"] = SessionToken, ["ownerid"] = ownerid };
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            var dict = json.Deserialize<Dictionary<string, object>>(body);
+            if (res.IsSuccessStatusCode && ExtractBool(dict, body, "success")) return true;
+            throw new EllenAuthException($"setvar failed: {ExtractString(dict, "message") ?? body}");
+        }
+
+        public async Task<string> getvar(string var)
+        {
+            EnsureInit();
+            if (string.IsNullOrEmpty(SessionToken)) throw new EllenAuthException("Not logged in");
+            var url = $"{apiUrl}/api/v1/{name}/getvar";
+            var payload = new Dictionary<string, object> { ["var"] = var, ["session_token"] = SessionToken, ["ownerid"] = ownerid };
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            var dict = json.Deserialize<Dictionary<string, object>>(body);
+            if (res.IsSuccessStatusCode && ExtractBool(dict, body, "success"))
+            {
+                object resp;
+                if (dict.TryGetValue("response", out resp) && resp != null) return resp.ToString();
+                if (dict.TryGetValue("message", out resp) && resp != null) return resp.ToString();
+            }
+            throw new EllenAuthException($"getvar failed: {ExtractString(dict, "message") ?? body}");
+        }
+
+        public async Task fetchStats()
+        {
+            EnsureInit();
+            var url = $"{apiUrl}/api/v1/{name}/fetchStats";
+            var payload = new Dictionary<string, object> { ["ownerid"] = ownerid, ["secret"] = secret };
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            var dict = json.Deserialize<Dictionary<string, object>>(body);
+            if (res.IsSuccessStatusCode && ExtractBool(dict, body, "success"))
+            {
+                object appinfo;
+                if (dict.TryGetValue("appinfo", out appinfo) && appinfo is Dictionary<string, object> d)
+                {
+                    object v;
+                    if (d.TryGetValue("numUsers", out v)) app_data.numUsers = v?.ToString();
+                    if (d.TryGetValue("numOnlineUsers", out v)) app_data.numOnlineUsers = v?.ToString();
+                    if (d.TryGetValue("numKeys", out v)) app_data.numKeys = v?.ToString();
+                    if (d.TryGetValue("version", out v)) app_data.version = v?.ToString();
+                }
+                return;
+            }
+            throw new EllenAuthException($"fetchStats failed: {ExtractString(dict, "message") ?? body}");
         }
 
         public async Task<bool> ValidateAsync()
@@ -178,6 +272,17 @@ namespace EllenAuth
                 object tok;
                 if (dict != null && dict.TryGetValue("session_token", out tok) && tok != null)
                     SessionToken = tok.ToString();
+                try
+                {
+                    if (dict != null && dict.TryGetValue("info", out var inf) && inf is Dictionary<string, object> d && d.TryGetValue("expires_at", out var exp) && exp != null)
+                    {
+                        if (DateTime.TryParse(exp.ToString(), out var dt)) Expiry = dt;
+                    }
+                    else if (dict != null && dict.TryGetValue("expires_at", out var exp2) && exp2 != null)
+                    {
+                        if (DateTime.TryParse(exp2.ToString(), out var dt2)) Expiry = dt2;
+                    }
+                } catch { }
                 return dict;
             }
             string detail = ExtractString(dict, "detail") ?? ExtractString(dict, "message") ?? body;
@@ -206,6 +311,13 @@ namespace EllenAuth
                 object tok;
                 if (dict != null && dict.TryGetValue("session_token", out tok) && tok != null)
                     SessionToken = tok.ToString();
+                try
+                {
+                    if (dict != null && dict.TryGetValue("info", out var inf) && inf is Dictionary<string, object> d && d.TryGetValue("expires_at", out var exp) && exp != null)
+                    {
+                        if (DateTime.TryParse(exp.ToString(), out var dt)) Expiry = dt;
+                    }
+                } catch { }
                 return dict;
             }
             string detail = ExtractString(dict, "detail") ?? ExtractString(dict, "message") ?? body;
