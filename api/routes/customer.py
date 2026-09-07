@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from config import settings
 from api.helpers import (
     get_app, get_app_by_name_global, get_license_for_app, update_license,
-    create_session, get_session, get_variable, is_blacklisted_mongo, is_expired, is_owner_discord
+    create_session, get_session, get_variable, is_blacklisted_mongo, is_expired, is_owner_discord,
+    register_user_via_key, get_subscription, ensure_default_subscription
 )
 from api.mongo import init_mongo
 import secrets
@@ -92,8 +93,9 @@ async def license_auth(app_name: str, payload: dict, request: Request, x_owner_i
         await update_license(key, ownerid=app["ownerid"], app_name=app_name, status="expired")
         await log_auth("License Expired", ownerid or app["ownerid"], app_name, "", success_flag=False)
         raise HTTPException(status_code=403, detail="License expired")
-    # HWID lock: first use binds, else must match (exact SID string)
-    if app.get("hwid_lock"):
+    # HWID lock: per-key (lic hwid_lock, default true) — first use binds, else must match (exact SID string)
+    hwid_lock = lic.get("hwid_lock", True)
+    if hwid_lock:
         if not lic.get("hwid"):
             await update_license(key, ownerid=app["ownerid"], app_name=app_name, hwid=hwid)
             lic["hwid"] = hwid
@@ -107,8 +109,8 @@ async def license_auth(app_name: str, payload: dict, request: Request, x_owner_i
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_expire_minutes)
     await create_session(app_name, app["ownerid"], app.get("id") or app.get("_id"), license_key=key, license_id=lic.get("id") or lic.get("_id"), hwid=hwid, ip=ip, token=token)
     clog_success(f"License ok {app_name} key {key[:10]}... hwid {hwid[:14]}...")
-    await log_auth("License Success", ownerid or app["ownerid"], app_name, f"key {key[:10]}... level {lic.get('level')}")
-    return {"success": True, "message": "License validated", "session_token": token, "expires_at": expires.isoformat(), "info": {"key": lic["key"], "level": lic.get("level"), "expires_at": lic.get("expires_at").isoformat() if lic.get("expires_at") else None, "hwid": hwid}}
+    await log_auth("License Success", ownerid or app["ownerid"], app_name, f"key {key[:10]}... level {lic.get('level')} sub {lic.get('subscription','default')}")
+    return {"success": True, "message": "License validated", "session_token": token, "expires_at": expires.isoformat(), "info": {"key": lic["key"], "level": lic.get("level"), "subscription": lic.get("subscription","default"), "expires_at": lic.get("expires_at").isoformat() if lic.get("expires_at") else None, "hwid": hwid}}
 
 @router.post("/{app_name}/var")
 async def get_var(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
@@ -148,37 +150,24 @@ async def check_blacklist(app_name: str, payload: dict, request: Request, x_owne
     bl = await is_blacklisted_mongo(app_name, app["ownerid"], hwid, ip)
     return {"success": not bl, "message": "Blacklisted" if bl else "Not blacklisted", "data": {"blacklisted": bl}}
 
-# Optional: register/login/forgot via API also (mirrors KeyAuth.cs)
+# Optional: register/login/forgot via API also (mirrors KeyAuth.cs) — now with subscriptions + per-key hwid_lock
 @router.post("/{app_name}/register")
 async def register(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
-    # Requires username, pass, key, hwid, ownerid, secret
+    # Requires username, pass, key, hwid, ownerid, secret — key's subscription determines user's subscription, hwid_lock true by default (per-key)
     username = payload.get("username"); password = payload.get("pass") or payload.get("password"); key = payload.get("key"); hwid = payload.get("hwid"); ownerid = payload.get("ownerid") or x_owner_id
     if not all([username, password, key, hwid]): raise HTTPException(status_code=400, detail="username, pass, key, hwid required")
     app = await resolve_app(app_name, ownerid, x_app_secret)
-    lic = await get_license_for_app(key, app_name, app["ownerid"])
-    if not lic: raise HTTPException(status_code=404, detail="License not found")
-    if lic.get("status") == "banned": raise HTTPException(status_code=403, detail="License banned")
-    if is_expired(lic.get("expires_at")): raise HTTPException(status_code=403, detail="License expired")
-    # check license already used? Check users collection
-    if settings.is_mongo:
-        from api.mongo import get_mongo
-        if await get_mongo()["users"].find_one({"license_key": key, "app_name": app_name, "ownerid": app["ownerid"]}):
-            raise HTTPException(status_code=409, detail="License already used")
-        if await get_mongo()["users"].find_one({"username": username, "app_name": app_name, "ownerid": app["ownerid"]}):
-            raise HTTPException(status_code=409, detail="Username exists")
-        if app.get("hwid_lock") and lic.get("hwid") and lic.get("hwid") != hwid:
-            raise HTTPException(status_code=403, detail="HWID mismatch for license")
-        if app.get("hwid_lock") and not lic.get("hwid"):
-            await update_license(key, ownerid=app["ownerid"], app_name=app_name, hwid=hwid)
-        # create user with bcrypt
-        from common.crypto import hash_password
-        await get_mongo()["users"].insert_one({"username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": app["ownerid"], "hwid": hwid, "license_key": key, "created_at": datetime.now(timezone.utc)})
-        await update_license(key, ownerid=app["ownerid"], app_name=app_name, uses=lic.get("uses",0)+1)
-        token = secrets.token_urlsafe(48)
-        await create_session(app_name, app["ownerid"], app.get("id"), license_key=key, hwid=hwid, ip=request.client.host if request.client else "unknown", token=token)
-        return {"success": True, "message": "Registered", "session_token": token}
-    else:
-        raise HTTPException(status_code=501, detail="Register requires Mongo")
+    ip = request.client.host if request.client else "unknown"
+    if request.headers.get("X-Forwarded-For"):
+        ip = request.headers.get("X-Forwarded-For").split(",")[0].strip()
+    try:
+        # Use helper that handles subscription inheritance from license + hwid_lock true
+        doc = await register_user_via_key(app_name, app["ownerid"], username, password, key, hwid, ip)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    token = secrets.token_urlsafe(48)
+    await create_session(app_name, app["ownerid"], app.get("id"), license_key=key, license_id=doc.get("license_id"), hwid=hwid, ip=ip, token=token)
+    return {"success": True, "message": "Registered", "session_token": token, "info": {"username": username, "subscription": doc.get("subscription","default"), "level": doc.get("level",1)}}
 
 @router.post("/{app_name}/login")
 async def login(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
@@ -191,11 +180,13 @@ async def login(app_name: str, payload: dict, request: Request, x_owner_id: str 
         user = await get_mongo()["users"].find_one({"username": username, "app_name": app_name, "ownerid": app["ownerid"]})
         if not user or not verify_password(password, user["password_hash"]): raise HTTPException(status_code=401, detail="Invalid username or password")
         if user.get("banned"): raise HTTPException(status_code=403, detail="User banned")
-        if app.get("hwid_lock"):
+        # per-user hwid_lock true by default (via register) — respect user field else app fallback
+        hwid_lock = user.get("hwid_lock", True)
+        if hwid_lock:
             if not user.get("hwid"): await get_mongo()["users"].update_one({"_id": user["_id"]}, {"$set": {"hwid": hwid}})
             elif user.get("hwid") != hwid: raise HTTPException(status_code=403, detail="HWID mismatch")
         token = secrets.token_urlsafe(48)
         await create_session(app_name, app["ownerid"], app.get("id"), hwid=hwid, ip=request.client.host if request.client else "unknown", token=token)
-        return {"success": True, "message": "Login successful", "session_token": token}
+        return {"success": True, "message": "Login successful", "session_token": token, "info": {"username": username, "subscription": user.get("subscription","default"), "level": user.get("level",1)}}
     else:
         raise HTTPException(status_code=501, detail="Login requires Mongo")

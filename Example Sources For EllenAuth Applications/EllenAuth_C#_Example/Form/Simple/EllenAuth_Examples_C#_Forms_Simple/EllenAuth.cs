@@ -153,6 +153,65 @@ namespace EllenAuth
             catch { return false; }
         }
 
+        // Register via license key (3 fields: username, password, key) — per spec hwid_lock true by default, subscription optional (default 'default' level 1)
+        public async Task<Dictionary<string, object>> RegisterAsync(string username, string password, string key, string hwid = null, string subscription = null)
+        {
+            if (string.IsNullOrWhiteSpace(hwid)) hwid = GetHWID();
+            var url = $"{apiUrl}/api/v1/{name}/register";
+            var payload = new Dictionary<string, object>
+            {
+                ["username"] = username,
+                ["pass"] = password,
+                ["key"] = key,
+                ["hwid"] = hwid,
+                ["ownerid"] = ownerid
+            };
+            if (!string.IsNullOrWhiteSpace(subscription)) payload["subscription"] = subscription;
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            Dictionary<string, object> dict = null;
+            try { dict = json.Deserialize<Dictionary<string, object>>(body); } catch { }
+            bool success = ExtractBool(dict, body, "success");
+            if (res.IsSuccessStatusCode && success)
+            {
+                object tok;
+                if (dict != null && dict.TryGetValue("session_token", out tok) && tok != null)
+                    SessionToken = tok.ToString();
+                return dict;
+            }
+            string detail = ExtractString(dict, "detail") ?? ExtractString(dict, "message") ?? body;
+            throw new EllenAuthException($"Register failed: {detail}");
+        }
+
+        public async Task<Dictionary<string, object>> LoginAsync(string username, string password, string hwid = null)
+        {
+            if (string.IsNullOrWhiteSpace(hwid)) hwid = GetHWID();
+            var url = $"{apiUrl}/api/v1/{name}/login";
+            var payload = new Dictionary<string, object>
+            {
+                ["username"] = username,
+                ["pass"] = password,
+                ["hwid"] = hwid,
+                ["ownerid"] = ownerid
+            };
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            Dictionary<string, object> dict = null;
+            try { dict = json.Deserialize<Dictionary<string, object>>(body); } catch { }
+            bool success = ExtractBool(dict, body, "success");
+            if (res.IsSuccessStatusCode && success)
+            {
+                object tok;
+                if (dict != null && dict.TryGetValue("session_token", out tok) && tok != null)
+                    SessionToken = tok.ToString();
+                return dict;
+            }
+            string detail = ExtractString(dict, "detail") ?? ExtractString(dict, "message") ?? body;
+            throw new EllenAuthException($"Login failed: {detail}");
+        }
+
         // helpers: tolerant extractors for Dictionary<string,object> + fallback raw body scan
         private static bool ExtractBool(Dictionary<string, object> dict, string raw, string key)
         {

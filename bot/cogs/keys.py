@@ -5,19 +5,39 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from config import settings
-from api.helpers import get_client_by_discord, get_app, create_licenses, list_licenses, get_license, update_license, delete_license, can_create_keys, is_owner_discord
+from api.helpers import get_client_by_discord, get_app, create_licenses, list_licenses, get_license, update_license, delete_license, can_create_keys, is_owner_discord, list_subscriptions, get_subscription
 from api.mongo import init_mongo
 from bot.embeds import brand_embed, success_embed, error_embed
 from common.webhook import log_license
 from common.console import success as clog_success, warn as clog_warn, info as clog_info
 
+async def subscription_autocomplete(interaction: discord.Interaction, current: str):
+    try:
+        from api.helpers import get_client_by_discord as _getc, list_subscriptions as _lists
+        client = await _getc(str(interaction.user.id))
+        if not client:
+            return []
+        subs = await _lists(client["ownerid"])
+        current = current.lower()
+        choices = []
+        for s in subs[:25]:
+            if current in s["name"].lower() or current in str(s["level"]):
+                choices.append(app_commands.Choice(name=f"{s['name']} (level {s['level']})", value=s["name"]))
+        if not choices and not current:
+            for s in subs[:10]:
+                choices.append(app_commands.Choice(name=f"{s['name']} (level {s['level']})", value=s["name"]))
+        return choices[:25]
+    except Exception:
+        return []
+
 class KeysCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    @app_commands.command(name="key-create", description="Create license keys (login credential) for app")
-    @app_commands.describe(app_name="app name", amount="1-100", duration_days="0=lifetime", level="1-10", note="note", hwid_lock="lock to HWID (WindowsIdentity SID) — per key")
+    @app_commands.command(name="key-create", description="Create license keys (login credential) for app — optional subscription (default 'default' level 1)")
+    @app_commands.describe(app_name="app name", amount="1-100", duration_days="0=lifetime", level="1-10 (ignored if subscription given)", note="note", hwid_lock="lock to HWID (WindowsIdentity SID) — per key", subscription="subscription name (optional, default 'default')")
     @app_commands.choices(hwid_lock=[app_commands.Choice(name="True (lock to HWID)", value="True"), app_commands.Choice(name="False (no lock)", value="False")])
-    async def key_create(self, interaction: discord.Interaction, app_name: str, hwid_lock: str, amount: int = 1, duration_days: int = 30, level: int = 1, note: str | None = None):
+    @app_commands.autocomplete(subscription=subscription_autocomplete)
+    async def key_create(self, interaction: discord.Interaction, app_name: str, hwid_lock: str, amount: int = 1, duration_days: int = 30, level: int = 1, note: str | None = None, subscription: str | None = None):
         await interaction.response.defer(ephemeral=True)
         if not 1 <= amount <= 100:
             await interaction.followup.send(embed=error_embed("Invalid", "1-100"), ephemeral=True); return
@@ -34,17 +54,25 @@ class KeysCog(commands.Cog):
             await log_license("Key Create Failed", str(interaction.user.id), app_name, None, msg, success_flag=False)
             return
         hwid_lock_bool = (hwid_lock == "True")
-        keys = await create_licenses(app_name, client["ownerid"], amount, level, duration_days, note, created_by_discord=str(interaction.user.id), hwid_lock=hwid_lock_bool)
-        e = success_embed("Keys Created", f"{len(keys)} key(s) for `{app_name}` — HWID Lock `{hwid_lock_bool}`")
+        # Resolve subscription param (optional) — will raise if not found, fallback to default
+        try:
+            keys = await create_licenses(app_name, client["ownerid"], amount, level, duration_days, note, created_by_discord=str(interaction.user.id), hwid_lock=hwid_lock_bool, subscription=subscription)
+        except ValueError as ve:
+            await interaction.followup.send(embed=error_embed("Subscription error", str(ve)), ephemeral=True); return
+        # Determine effective subscription/level from created keys
+        eff_sub = keys[0].get("subscription","default") if keys else (subscription or "default")
+        eff_level = keys[0].get("level", level) if keys else level
+        e = success_embed("Keys Created — FULL", f"{len(keys)} key(s) for `{app_name}` — HWID Lock `{hwid_lock_bool}` — Sub `{eff_sub}` level `{eff_level}`")
         # Show FULL keys (ephemeral, only user sees — needed to share)
         full_list = "\n".join(f"`{k['key']}`" for k in keys[:15])
         if len(keys) > 15:
             full_list += f"\n*+{len(keys)-15} more — use `/key-list` to see all*"
         e.add_field(name=f"Keys ({len(keys)}) — full, copy to share", value=full_list, inline=False)
         e.add_field(name="HWID Lock (per-key)", value=f"`{hwid_lock_bool}` — each key {'locked to SID' if hwid_lock_bool else 'no HWID check'}", inline=False)
+        e.add_field(name="Subscription — FULL", value=f"`{eff_sub}` (level `{eff_level}`) {'— via arg' if subscription else '— default'}", inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
-        clog_success(f"Keys {len(keys)} for {app_name} hwid_lock {hwid_lock_bool} by {interaction.user.id}")
-        await log_license("Key Create", str(interaction.user.id), app_name, f"{len(keys)} keys hwid_lock {hwid_lock_bool}", f"amount {amount} level {level} duration {duration_days} hwid_lock {hwid_lock_bool}")
+        clog_success(f"Keys {len(keys)} for {app_name} hwid_lock {hwid_lock_bool} sub {eff_sub} by {interaction.user.id}")
+        await log_license("Key Create", str(interaction.user.id), app_name, f"{len(keys)} keys hwid_lock {hwid_lock_bool} sub {eff_sub} level {eff_level}", f"amount {amount} level {eff_level} subscription {eff_sub} duration {duration_days} hwid_lock {hwid_lock_bool}")
 
     @app_commands.command(name="key-list", description="List keys for app")
     @app_commands.describe(app_name="app name", status_filter="filter")
@@ -71,9 +99,11 @@ class KeysCog(commands.Cog):
             dur_str = f"`{dur} days`" if dur is not None else "`Lifetime`"
             note = lic.get('note')
             note_str = f"\n`note` ```{note}```" if note else ""
+            sub_name = lic.get('subscription','default')
+            sub_str = f"`sub` `{sub_name}` • `level` `{lic.get('level')}`"
             val = (
                 f"`key` ```{lic['key']}```\n"
-                f"`status` `{lic.get('status')}` • `level` `{lic.get('level')}` • `uses` `{lic.get('uses',0)}` • `hwid_lock` `{lic.get('hwid_lock')}`\n"
+                f"`status` `{lic.get('status')}` • {sub_str} • `uses` `{lic.get('uses',0)}` • `hwid_lock` `{lic.get('hwid_lock')}`\n"
                 f"`expires` {exp_str} • `duration` {dur_str}\n"
                 f"`HWID` {hwid_disp}{note_str}\n"
                 f"`id` ```{lic.get('id')}```"
@@ -188,9 +218,10 @@ class KeysCog(commands.Cog):
         await interaction.followup.send(embed=e, ephemeral=True)
         await log_license("Key Reset HWID", str(interaction.user.id), lic.get("app_name",""), key, "HWID reset — full")
 
-    @app_commands.command(name="key-edit", description="Edit key note/level/expiry")
-    @app_commands.describe(key="key", note="new note", level="new level 1-10", extend_days="extend expiry by days (0=lifetime)")
-    async def key_edit(self, interaction: discord.Interaction, key: str, note: str | None = None, level: int | None = None, extend_days: int | None = None):
+    @app_commands.command(name="key-edit", description="Edit key note/level/expiry/subscription")
+    @app_commands.describe(key="key", note="new note", level="new level 1-10", extend_days="extend expiry by days (0=lifetime)", subscription="new subscription (optional)")
+    @app_commands.autocomplete(subscription=subscription_autocomplete)
+    async def key_edit(self, interaction: discord.Interaction, key: str, note: str | None = None, level: int | None = None, extend_days: int | None = None, subscription: str | None = None):
         await interaction.response.defer(ephemeral=True); await init_mongo()
         lic = await get_license(key)
         if not lic: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
@@ -199,7 +230,21 @@ class KeysCog(commands.Cog):
             await interaction.followup.send(embed=error_embed("Forbidden",""), ephemeral=True); return
         upd = {}
         if note is not None: upd["note"] = note
-        if level is not None:
+        if subscription is not None:
+            try:
+                from api.helpers import get_subscription as _gets
+                client2 = await get_client_by_discord(str(interaction.user.id))
+                if not client2:
+                    await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
+                sub = await _gets(client2["ownerid"], subscription.strip())
+                if not sub:
+                    await interaction.followup.send(embed=error_embed("Not found", f"Subscription '{subscription}' not found"), ephemeral=True); return
+                upd["subscription"] = sub["name"]
+                upd["subscription_id"] = sub["id"]
+                upd["level"] = sub["level"]
+            except Exception as ex:
+                await interaction.followup.send(embed=error_embed("Subscription error", str(ex)), ephemeral=True); return
+        elif level is not None:
             if not 1 <= level <= 10: await interaction.followup.send(embed=error_embed("Invalid level","1-10"), ephemeral=True); return
             upd["level"] = level
         if extend_days is not None:

@@ -45,16 +45,17 @@ class RaffBot(commands.AutoShardedBot):
         except Exception as e:
             step(2,4, "Connecting MongoDB 7", "fail")
             error(f"Mongo fail: {e}")
-        step(3,4, "Loading cogs clients/applications/keys/admin/utility", "...")
+        step(3,4, "Loading cogs clients/applications/keys/admin/utility/subscriptions/users", "...")
         loaded = 0
-        for ext in ["bot.cogs.clients", "bot.cogs.applications", "bot.cogs.keys", "bot.cogs.admin", "bot.cogs.utility"]:
+        for ext in ["bot.cogs.clients", "bot.cogs.applications", "bot.cogs.keys", "bot.cogs.admin", "bot.cogs.utility", "bot.cogs.subscriptions", "bot.cogs.users"]:
             try:
                 await self.load_extension(ext)
                 loaded += 1
             except Exception as e:
                 error(f"Failed {ext}: {e}")
-        step(3,4, f"Loading cogs ({loaded}/5)", "ok")
-        success(f"Cogs loaded {loaded}/5")
+                import traceback; traceback.print_exc()
+        step(3,4, f"Loading cogs ({loaded}/7)", "ok")
+        success(f"Cogs loaded {loaded}/7")
         step(4,4, "Syncing slash commands", "...")
         try:
             if settings.discord_guild_id:

@@ -170,15 +170,17 @@ class AdminCog(commands.Cog):
             await interaction.followup.send(embed=e, ephemeral=True)
             await log_admin("Sessions", str(interaction.user.id), app_name, f"{len(sess)} sessions")
 
-    @app_commands.command(name="help", description="Help - owner->client->app->key hierarchy")
+    @app_commands.command(name="help", description="Help - owner->client->app->key hierarchy + subs/users")
     async def help_cmd(self, interaction: discord.Interaction):
-        e = brand_embed(f"{settings.auth_name} Help — {settings.project_name}", "MongoDB 7 • Sharded • ELLEN AUTH")
+        e = brand_embed(f"{settings.auth_name} Help — {settings.project_name}", "MongoDB 7 • Sharded • ELLEN AUTH • Subscriptions & Users")
         e.add_field(name="① Register (all)", value="`/register` → get `client id` `secret` `version`\n`/details` → see credentials + apps", inline=False)
         e.add_field(name="② Owner controls", value="`/client-list` `/client-info` `/client-set-premium` `/client-set-limits`", inline=False)
         e.add_field(name="③ Apps", value="`/app-create` `/app-list` `/app-info` `/app-delete` `/app-regen-secret`", inline=False)
-        e.add_field(name="④ Keys", value="`/key-create` `/key-list` `/key-info` `/key-ban|unban|pause|delete|reset-hwid|edit`", inline=False)
-        e.add_field(name="⑤ Vars/Sessions", value="`/var-set|list|delete` `/app-stats` `/sessions` `/blacklist-add`", inline=False)
-        e.add_field(name="⑥ Utility", value="`/commands` auto list, `/ping` bot/db/api, `/stats` bot, `/uptime`, `/servercount`, `/serverlist` (owner, 10 per msg)", inline=False)
+        e.add_field(name="④ Subscriptions (shared across apps)", value="`/sub-create` `name` `level 1-10` → default `default` lvl1 auto\n`/sub-list` `/sub-info` `/sub-delete` — same hierarchy as apps, used in keys/users", inline=False)
+        e.add_field(name="⑤ Keys (with sub)", value="`/key-create` `app` `hwid_lock` `amount` `[subscription]` `[level/duration/note]`\n`/key-list` `/key-info` `/key-ban|unban|pause|delete|reset-hwid|edit` (supports `subscription`)", inline=False)
+        e.add_field(name="⑥ Users (username/password, via keys register 3 fields)", value="`/user-create` `app` `username` `password` `[subscription]`\n`/user-list` `/user-list-full` `/user-info` `/user-delete|ban|unban|reset-hwid|edit` — hwid_lock true by default, keys used to register `username` `password` `key`", inline=False)
+        e.add_field(name="⑦ Vars/Sessions", value="`/var-set|list|delete` `/app-stats` `/sessions` `/blacklist-add`", inline=False)
+        e.add_field(name="⑧ Utility", value="`/commands` auto list, `/ping` bot/db/api, `/stats` bot, `/uptime`, `/servercount`, `/serverlist` (owner, 10 per msg)", inline=False)
         e.add_field(name="Invite/Support", value=f"[Invite]({settings.bot_invite_link}) | [Support]({settings.support_server_link})", inline=False)
         await interaction.response.send_message(embed=e, ephemeral=False)
 

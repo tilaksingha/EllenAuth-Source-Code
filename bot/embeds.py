@@ -56,7 +56,7 @@ def app_embed(app) -> discord.Embed:
     return e
 
 def license_embed(lic, app_name="") -> discord.Embed:
-    # FULL DATA license embed — no truncation
+    # FULL DATA license embed — no truncation, now with subscription
     key = lic.get("key") if isinstance(lic, dict) else lic.key
     level = lic.get("level") if isinstance(lic, dict) else lic.level
     status = lic.get("status") if isinstance(lic, dict) else lic.status
@@ -72,12 +72,16 @@ def license_embed(lic, app_name="") -> discord.Embed:
     last_login = lic.get("last_login") if isinstance(lic, dict) else getattr(lic, "last_login", None)
     duration = lic.get("duration_days") if isinstance(lic, dict) else getattr(lic, "duration_days", None)
     created_by = lic.get("created_by") if isinstance(lic, dict) else getattr(lic, "created_by", None)
+    subscription = lic.get("subscription") if isinstance(lic, dict) else getattr(lic, "subscription", None)
+    subscription_id = lic.get("subscription_id") if isinstance(lic, dict) else getattr(lic, "subscription_id", None)
     display_app = app_name or lic_app_name or "?"
     e = brand_embed(f"{emojis.KEY} {key}", color=INFO)
     e.add_field(name="Key — FULL (copy)", value=f"```{key}```", inline=False)
     if display_app: e.add_field(name="App", value=f"`{display_app}`", inline=True)
     if ownerid: e.add_field(name="ownerid", value=f"`{ownerid}`", inline=True)
     e.add_field(name="Level", value=f"`{level}`", inline=True)
+    e.add_field(name="Subscription", value=f"`{subscription or 'default'}` level `{level}`", inline=True)
+    if subscription_id: e.add_field(name="Subscription ID", value=f"`{subscription_id}`", inline=True)
     e.add_field(name="Status", value=f"`{status}`", inline=True)
     e.add_field(name="HWID (SID) — FULL", value=f"```{hwid}```" if hwid else "`not bound` (first login will bind SID)", inline=False)
     e.add_field(name="HWID Lock (per-key)", value=f"`{hwid_lock}`" if hwid_lock is not None else "`?`", inline=True)
@@ -98,4 +102,54 @@ def license_embed(lic, app_name="") -> discord.Embed:
         except: e.add_field(name="Last Login", value=str(last_login), inline=True)
     e.add_field(name="License ID — FULL", value=f"```{lic_id}```", inline=False)
     if created_by: e.add_field(name="Created By (Discord ID)", value=f"`{created_by}` (<@{created_by}>)", inline=False)
+    return e
+
+def subscription_embed(sub, ownerid="") -> discord.Embed:
+    name = sub.get("name") if isinstance(sub, dict) else sub.name
+    level = sub.get("level") if isinstance(sub, dict) else sub.level
+    oid = sub.get("ownerid") if isinstance(sub, dict) else sub.owner_id
+    sid = sub.get("id") if isinstance(sub, dict) else sub.id
+    created = sub.get("created_at") if isinstance(sub, dict) else getattr(sub, "created_at", None)
+    e = brand_embed(f"{emojis.KEY} Subscription {name}", color=INFO)
+    e.add_field(name="Name — FULL", value=f"```{name}```", inline=False)
+    e.add_field(name="Level", value=f"`{level}`", inline=True)
+    e.add_field(name="ownerid", value=f"`{oid or ownerid}`", inline=True)
+    e.add_field(name="Subscription ID — FULL", value=f"```{sid}```", inline=False)
+    if created:
+        try: e.add_field(name="Created", value=f"<t:{int(created.timestamp())}:F> (<t:{int(created.timestamp())}:R>)", inline=True)
+        except: e.add_field(name="Created", value=str(created), inline=True)
+    e.set_footer(text=f"{settings.auth_name} • Use in /key-create or /user-create via subscription:<name>")
+    return e
+
+def user_embed(user, app_name="") -> discord.Embed:
+    username = user.get("username") if isinstance(user, dict) else user.username
+    app = user.get("app_name") if isinstance(user, dict) else getattr(user, "app_name", app_name)
+    ownerid = user.get("ownerid") if isinstance(user, dict) else getattr(user, "ownerid", None)
+    subscription = user.get("subscription") if isinstance(user, dict) else getattr(user, "subscription", None)
+    subscription_id = user.get("subscription_id") if isinstance(user, dict) else getattr(user, "subscription_id", None)
+    level = user.get("level") if isinstance(user, dict) else getattr(user, "level", 1)
+    hwid = user.get("hwid") if isinstance(user, dict) else getattr(user, "hwid", None)
+    hwid_lock = user.get("hwid_lock") if isinstance(user, dict) else getattr(user, "hwid_lock", True)
+    banned = user.get("banned") if isinstance(user, dict) else getattr(user, "banned", False)
+    uid = user.get("id") if isinstance(user, dict) else user.id
+    created = user.get("created_at") if isinstance(user, dict) else getattr(user, "created_at", None)
+    last_login = user.get("last_login") if isinstance(user, dict) else getattr(user, "last_login", None)
+    lic_key = user.get("license_key") if isinstance(user, dict) else getattr(user, "license_key", None)
+    e = brand_embed(f"{emojis.CLIENT} User {username}", color=INFO)
+    e.add_field(name="Username — FULL", value=f"```{username}```", inline=False)
+    if app: e.add_field(name="App", value=f"`{app}`", inline=True)
+    if ownerid: e.add_field(name="ownerid", value=f"`{ownerid}`", inline=True)
+    e.add_field(name="Subscription", value=f"`{subscription or 'default'}` level `{level}`", inline=True)
+    if subscription_id: e.add_field(name="Subscription ID", value=f"`{subscription_id}`", inline=True)
+    e.add_field(name="HWID — FULL", value=f"```{hwid}```" if hwid else "`not bound`", inline=False)
+    e.add_field(name="HWID Lock", value=f"`{hwid_lock}`", inline=True)
+    e.add_field(name="Banned", value=f"`{banned}`", inline=True)
+    if lic_key: e.add_field(name="License Key — FULL", value=f"```{lic_key}```", inline=False)
+    if created:
+        try: e.add_field(name="Created", value=f"<t:{int(created.timestamp())}:F> (<t:{int(created.timestamp())}:R>)", inline=True)
+        except: e.add_field(name="Created", value=str(created), inline=True)
+    if last_login:
+        try: e.add_field(name="Last Login", value=f"<t:{int(last_login.timestamp())}:F> (<t:{int(last_login.timestamp())}:R>)", inline=True)
+        except: e.add_field(name="Last Login", value=str(last_login), inline=True)
+    e.add_field(name="User ID — FULL", value=f"```{uid}```", inline=False)
     return e

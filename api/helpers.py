@@ -122,6 +122,11 @@ async def create_client(discord_id: str, ownerid: str | None = None, premium: bo
     }
     if settings.is_mongo:
         await mongo_insert_one("clients", doc)
+        # Ensure default subscription for new client
+        try:
+            await ensure_default_subscription(ownerid)
+        except Exception:
+            pass
         return doc
     else:
         # For SQLite fallback, we don't persist clients; return synthetic
@@ -130,7 +135,12 @@ async def create_client(discord_id: str, ownerid: str | None = None, premium: bo
 async def ensure_client(discord_id: str) -> dict:
     """Get or create client via /register logic."""
     c = await get_client_by_discord(discord_id)
-    if c: return c
+    if c:
+        try:
+            await ensure_default_subscription(c["ownerid"])
+        except Exception:
+            pass
+        return c
     # Check if is owner -> premium
     premium = is_owner_discord(discord_id)
     # generate unique ownerid
@@ -180,6 +190,7 @@ async def update_client_id(discord_id: str, new_ownerid: str) -> tuple[bool, str
         await m.sessions.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
         await m.variables.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
         await m.blacklists.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
+        await m.subscriptions.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
         try:
             await m.users.update_many({"ownerid": old_ownerid}, {"$set": {"ownerid": new_ownerid}})
         except Exception:
@@ -216,6 +227,98 @@ async def update_client_version(discord_id: str, new_version: str) -> tuple[bool
             await get_mongo()["applications"].update_many({"ownerid": client["ownerid"]}, {"$set": {"version": new_version}})
         return True, new_version
     return False, "Mongo required"
+
+# ---------- Subscription helpers (same hierarchy as Application — per ownerid, shared across apps) ----------
+async def ensure_default_subscription(ownerid: str) -> dict | None:
+    """Ensure 'default' level 1 subscription exists for ownerid."""
+    sub = await get_subscription(ownerid, "default")
+    if sub:
+        return sub
+    try:
+        return await create_subscription(ownerid, "default", level=1, created_by="system")
+    except Exception:
+        return await get_subscription(ownerid, "default")
+
+async def create_subscription(ownerid: str, name: str, level: int, created_by: str | None = None) -> dict:
+    if not name or len(name) < 1 or len(name) > 64:
+        raise ValueError("subscription name 1-64 chars")
+    if not 1 <= level <= 10:
+        raise ValueError("level 1-10")
+    name = name.strip()
+    # ensure owner exists? allow any
+    if settings.is_mongo:
+        existing = await mongo_find_one("subscriptions", {"ownerid": ownerid, "name": name})
+        if existing:
+            raise ValueError(f"Subscription '{name}' already exists for ownerid {ownerid}")
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "ownerid": ownerid, "name": name, "level": level, "created_by": created_by, "created_at": utcnow()}
+        doc["id"] = doc["_id"]
+        await mongo_insert_one("subscriptions", doc)
+        return doc
+    else:
+        from api.database import AsyncSessionLocal
+        from api.models import Subscription
+        async with AsyncSessionLocal() as db:
+            from sqlalchemy import select
+            res = await db.execute(select(Subscription).where(Subscription.owner_id == ownerid, Subscription.name == name))
+            if res.scalar_one_or_none():
+                raise ValueError("Subscription exists")
+            sub = Subscription(id=str(uuid.uuid4()), owner_id=ownerid, name=name, level=level)
+            db.add(sub); await db.commit(); await db.refresh(sub)
+            return {"id": sub.id, "_id": sub.id, "ownerid": ownerid, "name": name, "level": level, "created_at": sub.created_at}
+
+async def get_subscription(ownerid: str, name: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("subscriptions", {"ownerid": ownerid, "name": name})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Subscription
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Subscription).where(Subscription.owner_id == ownerid, Subscription.name == name))
+            s = res.scalar_one_or_none()
+            if not s: return None
+            return {"id": s.id, "_id": s.id, "ownerid": ownerid, "name": s.name, "level": s.level, "created_at": s.created_at}
+
+async def list_subscriptions(ownerid: str) -> list[dict]:
+    if settings.is_mongo:
+        return await mongo_find("subscriptions", {"ownerid": ownerid})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Subscription
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Subscription).where(Subscription.owner_id == ownerid))
+            return [{"id": s.id, "_id": s.id, "ownerid": ownerid, "name": s.name, "level": s.level, "created_at": s.created_at} for s in res.scalars().all()]
+
+async def delete_subscription(ownerid: str, name: str) -> bool:
+    if name == "default":
+        raise ValueError("Cannot delete default subscription")
+    if settings.is_mongo:
+        res = await mongo_delete_one("subscriptions", {"ownerid": ownerid, "name": name})
+        return res.deleted_count > 0
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Subscription
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Subscription).where(Subscription.owner_id == ownerid, Subscription.name == name))
+            s = res.scalar_one_or_none()
+            if not s: return False
+            await db.delete(s); await db.commit()
+            return True
+
+async def resolve_subscription(ownerid: str, name: str | None) -> dict:
+    """Resolve subscription by name or default. Ensures default exists."""
+    if name:
+        sub = await get_subscription(ownerid, name.strip())
+        if not sub:
+            raise ValueError(f"Subscription '{name}' not found for ownerid {ownerid}. Use /sub-create first.")
+        return sub
+    # default
+    sub = await ensure_default_subscription(ownerid)
+    if not sub:
+        raise ValueError("Default subscription missing")
+    return sub
 
 # ---------- Application helpers ----------
 async def get_app(name: str, ownerid: str) -> dict | None:
@@ -320,9 +423,34 @@ async def delete_app(name: str, ownerid: str) -> bool:
             return True
 
 # ---------- License helpers ----------
-async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 1, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None, hwid_lock: bool = True) -> list[dict]:
+async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 1, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None, hwid_lock: bool = True, subscription: str | None = None) -> list[dict]:
     app = await get_app(app_name, ownerid)
     if not app: raise ValueError("App not found")
+    # Resolve subscription -> level
+    sub_name = subscription
+    sub_id = None
+    if subscription:
+        sub = await get_subscription(ownerid, subscription.strip())
+        if not sub:
+            raise ValueError(f"Subscription '{subscription}' not found for ownerid {ownerid}. Use /sub-create.")
+        level = sub["level"]
+        sub_name = sub["name"]
+        sub_id = sub["id"]
+    else:
+        # No subscription given — use default subscription if exists, else keep level as provided
+        try:
+            default_sub = await ensure_default_subscription(ownerid)
+            if default_sub:
+                sub_name = default_sub["name"]
+                sub_id = default_sub["id"]
+                # If caller didn't specify level explicitly (still default 1), use subscription's level;
+                # Otherwise keep provided level but still tag subscription as default (for backward compat)
+                # To keep behavior simple: if level == 1 and default is level 1, keep; else keep provided level
+                if level == 1 and default_sub["level"] != 1:
+                    level = default_sub["level"]
+        except Exception:
+            sub_name = "default"
+            sub_id = None
     keys = []
     for _ in range(amount):
         raw = f"{prefix}-{generate_license_key()}" if prefix else generate_license_key()
@@ -344,7 +472,7 @@ async def create_licenses(app_name: str, ownerid: str, amount: int, level: int =
             raw = f"{prefix}-{generate_license_key()}" if prefix else generate_license_key()
         duration = None if duration_days == 0 else duration_days
         expires = utcnow() + timedelta(days=duration) if duration is not None else None
-        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "key": raw, "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "level": level, "duration_days": duration, "expires_at": expires, "hwid": None, "hwid_lock": hwid_lock, "status": "active", "note": note, "created_by": created_by_discord, "created_at": utcnow(), "last_login": None, "uses": 0}
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "key": raw, "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "level": level, "subscription": sub_name, "subscription_id": sub_id, "duration_days": duration, "expires_at": expires, "hwid": None, "hwid_lock": hwid_lock, "status": "active", "note": note, "created_by": created_by_discord, "created_at": utcnow(), "last_login": None, "uses": 0}
         doc["id"] = doc["_id"]
         if settings.is_mongo:
             await mongo_insert_one("licenses", doc)
@@ -352,7 +480,7 @@ async def create_licenses(app_name: str, ownerid: str, amount: int, level: int =
             from api.database import AsyncSessionLocal
             from api.models import License
             async with AsyncSessionLocal() as db:
-                lic = License(id=doc["id"], key=raw, app_id=doc["app_id"], level=level, duration_days=duration, expires_at=expires, hwid_lock=hwid_lock, note=note, created_by=created_by_discord)
+                lic = License(id=doc["id"], key=raw, app_id=doc["app_id"], level=level, subscription=sub_name, subscription_id=sub_id, duration_days=duration, expires_at=expires, hwid_lock=hwid_lock, note=note, created_by=created_by_discord)
                 db.add(lic); await db.commit()
         keys.append(doc)
     return keys
@@ -456,6 +584,186 @@ async def delete_license(key: str, ownerid: str | None = None, app_name: str | N
             if not lic: return False
             await db.delete(lic); await db.commit()
             return True
+
+# ---------- User helpers (per app, with subscription) ----------
+async def create_user(app_name: str, ownerid: str, username: str, password: str, subscription: str | None = None, hwid: str | None = None, hwid_lock: bool = True, created_by: str | None = None) -> dict:
+    if not username or len(username) < 3 or len(username) > 32:
+        raise ValueError("username 3-32 chars")
+    if not password or len(password) < 4 or len(password) > 64:
+        raise ValueError("password 4-64 chars")
+    if not re.match(r"^[A-Za-z0-9_\-]+$", username):
+        raise ValueError("username alphanumeric + _ - only")
+    app = await get_app(app_name, ownerid)
+    if not app:
+        raise ValueError("App not found")
+    # Resolve subscription -> level
+    sub_name = subscription
+    sub_id = None
+    level = 1
+    if subscription:
+        sub = await get_subscription(ownerid, subscription.strip())
+        if not sub:
+            raise ValueError(f"Subscription '{subscription}' not found")
+        sub_name = sub["name"]
+        sub_id = sub["id"]
+        level = sub["level"]
+    else:
+        try:
+            default_sub = await ensure_default_subscription(ownerid)
+            if default_sub:
+                sub_name = default_sub["name"]
+                sub_id = default_sub["id"]
+                level = default_sub["level"]
+            else:
+                sub_name = "default"
+                level = 1
+        except Exception:
+            sub_name = "default"
+            level = 1
+    # Check existence
+    if settings.is_mongo:
+        existing = await mongo_find_one("users", {"username": username, "app_name": app_name, "ownerid": ownerid})
+        if existing:
+            raise ValueError("Username already exists for this app")
+        from common.crypto import hash_password
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "hwid_lock": hwid_lock, "banned": False, "created_by": created_by, "created_at": utcnow(), "last_login": None, "ip": None}
+        doc["id"] = doc["_id"]
+        await mongo_insert_one("users", doc)
+        return doc
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import User, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app_obj = a_res.scalar_one_or_none()
+            if not app_obj:
+                raise ValueError("App not found")
+            res = await db.execute(select(User).where(User.app_id == app_obj.id, User.username == username))
+            if res.scalar_one_or_none():
+                raise ValueError("Username exists")
+            from common.crypto import hash_password
+            u = User(id=str(uuid.uuid4()), username=username, password_hash=hash_password(password), app_id=app_obj.id, hwid=hwid, subscription=sub_name, subscription_id=sub_id, level=level)
+            db.add(u); await db.commit(); await db.refresh(u)
+            return {"id": u.id, "_id": u.id, "username": username, "app_name": app_name, "ownerid": ownerid, "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "created_at": u.created_at}
+
+async def get_user(app_name: str, ownerid: str, username: str) -> dict | None:
+    if settings.is_mongo:
+        return await mongo_find_one("users", {"username": username, "app_name": app_name, "ownerid": ownerid})
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import User, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return None
+            res = await db.execute(select(User).where(User.app_id == app.id, User.username == username))
+            u = res.scalar_one_or_none()
+            if not u: return None
+            return {"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "subscription_id": u.subscription_id, "level": u.level, "hwid": u.hwid, "banned": u.banned, "created_at": u.created_at, "last_login": u.last_login}
+
+async def list_users(app_name: str, ownerid: str, limit: int = 50) -> list[dict]:
+    if settings.is_mongo:
+        return await mongo_find("users", {"app_name": app_name, "ownerid": ownerid}, limit=limit, sort=[("created_at", -1)])
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import User, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return []
+            res = await db.execute(select(User).where(User.app_id == app.id).order_by(User.created_at.desc()).limit(limit))
+            return [{"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "level": u.level, "hwid": u.hwid, "banned": u.banned, "created_at": u.created_at} for u in res.scalars().all()]
+
+
+async def delete_user(app_name: str, ownerid: str, username: str) -> bool:
+    if settings.is_mongo:
+        res = await mongo_delete_one("users", {"username": username, "app_name": app_name, "ownerid": ownerid})
+        return res.deleted_count > 0
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import User, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return False
+            res = await db.execute(select(User).where(User.app_id == app.id, User.username == username))
+            u = res.scalar_one_or_none()
+            if not u: return False
+            await db.delete(u); await db.commit()
+            return True
+
+async def update_user(app_name: str, ownerid: str, username: str, **fields) -> bool:
+    if settings.is_mongo:
+        res = await mongo_update_one("users", {"username": username, "app_name": app_name, "ownerid": ownerid}, {"$set": fields})
+        return res.modified_count > 0
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import User, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return False
+            res = await db.execute(select(User).where(User.app_id == app.id, User.username == username))
+            u = res.scalar_one_or_none()
+            if not u: return False
+            for k, v in fields.items():
+                setattr(u, k, v)
+            await db.commit()
+            return True
+
+async def register_user_via_key(app_name: str, ownerid: str, username: str, password: str, key: str, hwid: str, ip: str | None = None) -> dict:
+    """Register via license key (3 fields username, password, key) — per spec hwid_lock true by default."""
+    if not all([username, password, key, hwid]):
+        raise ValueError("username, password, key, hwid required")
+    app = await get_app(app_name, ownerid)
+    if not app:
+        raise ValueError("App not found")
+    lic = await get_license_for_app(key, app_name, ownerid)
+    if not lic:
+        raise ValueError("License not found for this app/ownerid")
+    if lic.get("status") == "banned":
+        raise ValueError("License banned")
+    if lic.get("status") == "paused":
+        raise ValueError("License paused")
+    if is_expired(lic.get("expires_at")):
+        raise ValueError("License expired")
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        from common.crypto import hash_password
+        if await get_mongo()["users"].find_one({"license_key": key, "app_name": app_name, "ownerid": ownerid}):
+            raise ValueError("License already used")
+        if await get_mongo()["users"].find_one({"username": username, "app_name": app_name, "ownerid": ownerid}):
+            raise ValueError("Username already exists")
+        # HWID lock: per-key hwid_lock true by default
+        hwid_lock = lic.get("hwid_lock", True)
+        if hwid_lock and lic.get("hwid") and lic.get("hwid") != hwid:
+            raise ValueError(f"HWID mismatch. Expected {lic.get('hwid')[:12]}...")
+        if hwid_lock and not lic.get("hwid"):
+            await update_license(key, ownerid=ownerid, app_name=app_name, hwid=hwid)
+        # Use license's subscription
+        sub_name = lic.get("subscription") or "default"
+        sub_id = lic.get("subscription_id")
+        level = lic.get("level", 1)
+        # Ensure subscription exists, else fallback to default
+        if sub_name:
+            try:
+                sub = await get_subscription(ownerid, sub_name)
+                if sub:
+                    level = sub["level"]
+            except Exception:
+                pass
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id"), "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "hwid_lock": hwid_lock, "license_key": key, "license_id": lic.get("id"), "banned": False, "created_at": utcnow(), "last_login": None, "ip": ip}
+        doc["id"] = doc["_id"]
+        await get_mongo()["users"].insert_one(doc)
+        await update_license(key, ownerid=ownerid, app_name=app_name, uses=lic.get("uses",0)+1, hwid=hwid if hwid_lock and not lic.get("hwid") else lic.get("hwid"))
+        return doc
+    else:
+        raise ValueError("Mongo required for register via key")
 
 # ---------- Checks for limits ----------
 async def can_create_app(discord_id: str) -> tuple[bool, str]:

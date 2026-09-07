@@ -32,13 +32,25 @@ class Application(Base):
 
     __table_args__ = (Index("idx_app_name_owner", "name", "owner_id", unique=True),)
 
+class Subscription(Base):
+    """Subscription — shared across all apps per ownerid (same hierarchy as Application). Default 'default' level 1."""
+    __tablename__ = "subscriptions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    owner_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # client ownerid
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (Index("idx_sub_owner_name", "owner_id", "name", unique=True),)
+
 class License(Base):
-    """Login Credential (Key) — per-key hwid_lock (replaces per-app)."""
+    """Login Credential (Key) — per-key hwid_lock (replaces per-app). Now with subscription."""
     __tablename__ = "licenses"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)  # RAFF-XXXX-...
     app_id: Mapped[str] = mapped_column(String(36), ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
     level: Mapped[int] = mapped_column(Integer, default=1)
+    subscription: Mapped[str | None] = mapped_column(String(64), nullable=True, default="default")  # subscription name
+    subscription_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)  # None = lifetime
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     hwid: Mapped[str | None] = mapped_column(String(128), nullable=True)  # bound on first use
@@ -59,6 +71,9 @@ class User(Base):
     app_id: Mapped[str] = mapped_column(String(36), ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
     hwid: Mapped[str | None] = mapped_column(String(128), nullable=True)
     license_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("licenses.id", ondelete="SET NULL"), nullable=True)
+    subscription: Mapped[str | None] = mapped_column(String(64), nullable=True, default="default")
+    subscription_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    level: Mapped[int] = mapped_column(Integer, default=1)
     banned: Mapped[bool] = mapped_column(Boolean, default=False)
     banned_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

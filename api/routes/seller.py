@@ -79,8 +79,8 @@ async def create_with_owner(payload: dict, owner_id: str = Query(..., descriptio
 
 @router.post("/keys/create")
 async def create_keys(payload: dict, seller_app: dict = Depends(require_seller)):
-    # payload: amount, level, duration_days, note, prefix
-    amount = payload.get("amount", 1); level = payload.get("level", 1); duration_days = payload.get("duration_days", 30); note = payload.get("note"); prefix = payload.get("prefix")
+    # payload: amount, level, duration_days, note, prefix, subscription (optional)
+    amount = payload.get("amount", 1); level = payload.get("level", 1); duration_days = payload.get("duration_days", 30); note = payload.get("note"); prefix = payload.get("prefix"); subscription = payload.get("subscription")
     if not 1 <= amount <= 100: raise HTTPException(status_code=400, detail="1-100")
     ownerid = seller_app["ownerid"]; app_name = seller_app["name"]
     # Check limits for this seller's client
@@ -90,13 +90,13 @@ async def create_keys(payload: dict, seller_app: dict = Depends(require_seller))
     from api.helpers import can_create_keys
     ok, msg = await can_create_keys(discord_id, app_name, amount)
     if not ok: raise HTTPException(status_code=403, detail=msg)
-    keys = await create_licenses(app_name, ownerid, amount, level, duration_days, note, created_by_discord=discord_id, prefix=prefix)
-    return [{"id": k["id"], "key": k["key"], "app_id": k["app_id"], "level": k["level"], "duration_days": k["duration_days"], "expires_at": k["expires_at"], "hwid": k.get("hwid"), "status": k["status"], "note": k.get("note"), "created_at": k["created_at"], "uses": k["uses"]} for k in keys]
+    keys = await create_licenses(app_name, ownerid, amount, level, duration_days, note, created_by_discord=discord_id, prefix=prefix, subscription=subscription)
+    return [{"id": k["id"], "key": k["key"], "app_id": k["app_id"], "level": k["level"], "subscription": k.get("subscription","default"), "duration_days": k["duration_days"], "expires_at": k["expires_at"], "hwid": k.get("hwid"), "status": k["status"], "note": k.get("note"), "created_at": k["created_at"], "uses": k["uses"]} for k in keys]
 
 @router.get("/keys")
 async def list_keys(seller_app: dict = Depends(require_seller), status: str | None = None, limit: int = 50):
     keys = await list_licenses(seller_app["name"], seller_app["ownerid"], status=status, limit=limit)
-    return [{"id": k.get("id") or str(k.get("_id")), "key": k["key"], "app_id": k.get("app_id"), "level": k.get("level"), "duration_days": k.get("duration_days"), "expires_at": k.get("expires_at"), "hwid": k.get("hwid"), "status": k.get("status"), "note": k.get("note"), "created_at": k.get("created_at"), "uses": k.get("uses",0)} for k in keys]
+    return [{"id": k.get("id") or str(k.get("_id")), "key": k["key"], "app_id": k.get("app_id"), "level": k.get("level"), "subscription": k.get("subscription","default"), "duration_days": k.get("duration_days"), "expires_at": k.get("expires_at"), "hwid": k.get("hwid"), "status": k.get("status"), "note": k.get("note"), "created_at": k.get("created_at"), "uses": k.get("uses",0)} for k in keys]
 
 @router.post("/keys/ban")
 async def ban_key(payload: dict, seller_app: dict = Depends(require_seller)):
@@ -140,6 +140,38 @@ async def reset(payload: dict, seller_app: dict = Depends(require_seller)):
         await get_mongo()["users"].update_many({"license_key": key, "app_name": seller_app["name"], "ownerid": seller_app["ownerid"]}, {"$set": {"hwid": None}})
     return {"success": True, "message": f"HWID reset for {key} (next license binds new WindowsIdentity SID)"}
 
+@router.post("/subscriptions/create")
+async def sub_create(payload: dict, seller_app: dict = Depends(require_seller)):
+    name = payload.get("name"); level = payload.get("level", 1)
+    if not name: raise HTTPException(status_code=400, detail="name required")
+    try:
+        level = int(level)
+    except: raise HTTPException(status_code=400, detail="level 1-10")
+    from api.helpers import create_subscription
+    try:
+        sub = await create_subscription(seller_app["ownerid"], name, level, created_by=seller_app.get("discord_owner_id"))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    return {"id": sub["id"], "name": sub["name"], "level": sub["level"], "ownerid": sub["ownerid"], "created_at": sub["created_at"]}
+
+@router.get("/subscriptions")
+async def sub_list(seller_app: dict = Depends(require_seller)):
+    from api.helpers import list_subscriptions
+    subs = await list_subscriptions(seller_app["ownerid"])
+    return [{"id": s["id"], "name": s["name"], "level": s["level"], "ownerid": s["ownerid"], "created_at": s.get("created_at")} for s in subs]
+
+@router.post("/subscriptions/delete")
+async def sub_delete(payload: dict, seller_app: dict = Depends(require_seller)):
+    name = payload.get("name")
+    if not name: raise HTTPException(status_code=400, detail="name required")
+    from api.helpers import delete_subscription
+    try:
+        ok = await delete_subscription(seller_app["ownerid"], name)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not ok: raise HTTPException(status_code=404, detail="Subscription not found")
+    return {"success": True, "message": f"Subscription {name} deleted"}
+
 @router.get("/stats")
 async def stats(seller_app: dict = Depends(require_seller)):
     ownerid = seller_app["ownerid"]; app_name = seller_app["name"]
@@ -150,7 +182,9 @@ async def stats(seller_app: dict = Depends(require_seller)):
         banned = await m.licenses.count_documents({"app_name": app_name, "ownerid": ownerid, "status": "banned"})
         paused = await m.licenses.count_documents({"app_name": app_name, "ownerid": ownerid, "status": "paused"})
         sessions = await m.sessions.count_documents({"app_name": app_name, "ownerid": ownerid})
-        return {"app": {"name": app_name, "ownerid": ownerid, "version": seller_app["version"]}, "keys": {"total": total, "active": active, "banned": banned, "paused": paused}, "sessions": sessions}
+        users = await m.users.count_documents({"app_name": app_name, "ownerid": ownerid})
+        subs = await m.subscriptions.count_documents({"ownerid": ownerid})
+        return {"app": {"name": app_name, "ownerid": ownerid, "version": seller_app["version"]}, "keys": {"total": total, "active": active, "banned": banned, "paused": paused}, "sessions": sessions, "users": users, "subscriptions": subs}
     else:
         keys = await list_licenses(app_name, ownerid, limit=1000)
         return {"app": {"name": app_name, "ownerid": ownerid, "version": seller_app["version"]}, "keys": {"total": len(keys)}}
