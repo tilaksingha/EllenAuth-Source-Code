@@ -58,11 +58,33 @@ class KeysCog(commands.Cog):
         if not app: await interaction.followup.send(embed=error_embed("App not found",""), ephemeral=True); return
         licenses = await list_licenses(app_name, client["ownerid"], status=status_filter, limit=20)
         if not licenses: await interaction.followup.send(embed=brand_embed("No keys", f"No keys {status_filter or ''}"), ephemeral=True); return
-        e = brand_embed(f"Keys {app_name} ({len(licenses)})")
+        e = brand_embed(f"Keys {app_name} ({len(licenses)}) — FULL DATA", f"All keys for app `{app_name}` ownerid `{client['ownerid']}` — full keys/HWIDs shown (ephemeral)")
         for lic in licenses:
-            e.add_field(name=lic["key"][:12]+"...", value=f"`{lic.get('status')}` Lvl{lic.get('level')} HWID `{lic.get('hwid','')[:6] if lic.get('hwid') else 'none'}`", inline=False)
+            hwid_full = lic.get('hwid') or 'not bound'
+            hwid_disp = f"```{hwid_full}```" if lic.get('hwid') else "`not bound`"
+            exp = lic.get('expires_at')
+            try:
+                exp_str = f"<t:{int(exp.timestamp())}:F> (<t:{int(exp.timestamp())}:R>)" if exp else "`Lifetime`"
+            except:
+                exp_str = str(exp) if exp else "`Lifetime`"
+            dur = lic.get('duration_days')
+            dur_str = f"`{dur} days`" if dur is not None else "`Lifetime`"
+            note = lic.get('note')
+            note_str = f"\n`note` ```{note}```" if note else ""
+            val = (
+                f"`key` ```{lic['key']}```\n"
+                f"`status` `{lic.get('status')}` • `level` `{lic.get('level')}` • `uses` `{lic.get('uses',0)}` • `hwid_lock` `{lic.get('hwid_lock')}`\n"
+                f"`expires` {exp_str} • `duration` {dur_str}\n"
+                f"`HWID` {hwid_disp}{note_str}\n"
+                f"`id` ```{lic.get('id')}```"
+            )
+            # Discord field value limit 1024 — truncate note if needed
+            if len(val) > 1024:
+                val = val[:1021] + "..."
+            e.add_field(name=f"{lic['key']}", value=val, inline=False)
+        e.set_footer(text=f"{settings.auth_name} • {len(licenses)} key(s) • Full data • /key-info <key> for single")
         await interaction.followup.send(embed=e, ephemeral=True)
-        await log_license("Key List", str(interaction.user.id), app_name, None, f"listed {len(licenses)} status {status_filter}")
+        await log_license("Key List", str(interaction.user.id), app_name, None, f"listed {len(licenses)} status {status_filter} — full data")
 
     @app_commands.command(name="key-info", description="Info + sessions + data for key")
     async def key_info(self, interaction: discord.Interaction, key: str):
@@ -70,17 +92,15 @@ class KeysCog(commands.Cog):
         await init_mongo()
         lic = await get_license(key)
         if not lic:
-            await interaction.followup.send(embed=error_embed("Not found", f"`{key[:10]}...`"), ephemeral=True); return
+            await interaction.followup.send(embed=error_embed("Not found", f"Key ```{key}``` not found"), ephemeral=True); return
         client = await get_client_by_discord(str(interaction.user.id))
         if not client or (lic.get("ownerid") != client["ownerid"] and not is_owner_discord(str(interaction.user.id))):
             await interaction.followup.send(embed=error_embed("Forbidden", "Not your app's key"), ephemeral=True); return
         from bot.embeds import license_embed
-        # Use redacted embed
-        e = brand_embed(f"Key {key[:10]}...{key[-4:]}", color=0x3498DB)
-        e.add_field(name="App", value=f"`{lic.get('app_name')}`", inline=True)
-        e.add_field(name="Status", value=f"`{lic.get('status')}`", inline=True)
+        # FULL data — single command shows everything (no truncation)
+        e = license_embed(lic, app_name=lic.get("app_name",""))
         await interaction.followup.send(embed=e, ephemeral=True)
-        await log_license("Key Info", str(interaction.user.id), lic.get("app_name",""), key, "viewed")
+        await log_license("Key Info", str(interaction.user.id), lic.get("app_name",""), key, "viewed — full data")
 
     @app_commands.command(name="key-ban", description="Ban key (block license)")
     async def key_ban(self, interaction: discord.Interaction, key: str):
@@ -91,9 +111,15 @@ class KeysCog(commands.Cog):
         if not client or (lic.get("ownerid") != client["ownerid"] and not is_owner_discord(str(interaction.user.id))):
             await interaction.followup.send(embed=error_embed("Forbidden",""), ephemeral=True); return
         await update_license(key, status="banned")
-        await interaction.followup.send(embed=success_embed("Banned", f"`{key[:10]}...` banned"), ephemeral=True)
-        clog_warn(f"Key banned {key[:10]} by {interaction.user.id}")
-        await log_license("Key Ban", str(interaction.user.id), lic.get("app_name",""), key, "banned")
+        from bot.embeds import license_embed
+        # Show full key + full updated embed
+        updated = await get_license(key)
+        e = license_embed(updated, app_name=updated.get("app_name",""))
+        e.title = f"✓ Banned — {key}"
+        e.color = 0xFF2856
+        await interaction.followup.send(embed=e, ephemeral=True)
+        clog_warn(f"Key banned {key} by {interaction.user.id}")
+        await log_license("Key Ban", str(interaction.user.id), lic.get("app_name",""), key, "banned — full")
 
     @app_commands.command(name="key-unban", description="Unban key")
     async def key_unban(self, interaction: discord.Interaction, key: str):
@@ -104,8 +130,13 @@ class KeysCog(commands.Cog):
         if not client or (lic.get("ownerid") != client["ownerid"] and not is_owner_discord(str(interaction.user.id))):
             await interaction.followup.send(embed=error_embed("Forbidden",""), ephemeral=True); return
         await update_license(key, status="active")
-        await interaction.followup.send(embed=success_embed("Unbanned", f"`{key[:10]}...`"), ephemeral=True)
-        await log_license("Key Unban", str(interaction.user.id), lic.get("app_name",""), key, "unbanned")
+        from bot.embeds import license_embed
+        updated = await get_license(key)
+        e = license_embed(updated, app_name=updated.get("app_name",""))
+        e.title = f"✓ Unbanned — {key}"
+        e.color = 0x00FF7F
+        await interaction.followup.send(embed=e, ephemeral=True)
+        await log_license("Key Unban", str(interaction.user.id), lic.get("app_name",""), key, "unbanned — full")
 
     @app_commands.command(name="key-pause", description="Pause key (temp disable)")
     async def key_pause(self, interaction: discord.Interaction, key: str):
@@ -116,8 +147,12 @@ class KeysCog(commands.Cog):
         if not client or (lic.get("ownerid") != client["ownerid"] and not is_owner_discord(str(interaction.user.id))):
             await interaction.followup.send(embed=error_embed("Forbidden",""), ephemeral=True); return
         await update_license(key, status="paused")
-        await interaction.followup.send(embed=success_embed("Paused", f"`{key[:10]}...` paused"), ephemeral=True)
-        await log_license("Key Pause", str(interaction.user.id), lic.get("app_name",""), key, "paused")
+        from bot.embeds import license_embed
+        updated = await get_license(key)
+        e = license_embed(updated, app_name=updated.get("app_name",""))
+        e.title = f"⏸ Paused — {key}"
+        await interaction.followup.send(embed=e, ephemeral=True)
+        await log_license("Key Pause", str(interaction.user.id), lic.get("app_name",""), key, "paused — full")
 
     @app_commands.command(name="key-delete", description="Delete key")
     async def key_delete(self, interaction: discord.Interaction, key: str):
@@ -127,9 +162,11 @@ class KeysCog(commands.Cog):
         client = await get_client_by_discord(str(interaction.user.id))
         if not client or (lic.get("ownerid") != client["ownerid"] and not is_owner_discord(str(interaction.user.id))):
             await interaction.followup.send(embed=error_embed("Forbidden",""), ephemeral=True); return
+        app_name = lic.get("app_name","")
+        full_key = lic.get("key") or key
         await delete_license(key)
-        await interaction.followup.send(embed=success_embed("Deleted", f"`{key[:10]}...`"), ephemeral=True)
-        await log_license("Key Delete", str(interaction.user.id), lic.get("app_name",""), key, "deleted")
+        await interaction.followup.send(embed=success_embed("Deleted — FULL", f"Key ```{full_key}```\nApp `{app_name}` deleted"), ephemeral=True)
+        await log_license("Key Delete", str(interaction.user.id), app_name, full_key, "deleted — full")
 
     @app_commands.command(name="key-reset-hwid", description="Reset HWID (WindowsIdentity SID) so key can be used on new PC")
     async def key_reset_hwid(self, interaction: discord.Interaction, key: str):
@@ -143,8 +180,13 @@ class KeysCog(commands.Cog):
         if settings.is_mongo:
             from api.mongo import get_mongo
             await get_mongo()["users"].update_many({"license_key": key}, {"$set": {"hwid": None}})
-        await interaction.followup.send(embed=success_embed("HWID Reset", f"`{key[:10]}...` HWID cleared"), ephemeral=True)
-        await log_license("Key Reset HWID", str(interaction.user.id), lic.get("app_name",""), key, "HWID reset (SID cleared)")
+        # Show full after
+        from bot.embeds import license_embed
+        updated = await get_license(key)
+        e = license_embed(updated, app_name=updated.get("app_name",""))
+        e.title = f"✓ HWID Reset — {key}"
+        await interaction.followup.send(embed=e, ephemeral=True)
+        await log_license("Key Reset HWID", str(interaction.user.id), lic.get("app_name",""), key, "HWID reset — full")
 
     @app_commands.command(name="key-edit", description="Edit key note/level/expiry")
     @app_commands.describe(key="key", note="new note", level="new level 1-10", extend_days="extend expiry by days (0=lifetime)")
@@ -172,7 +214,12 @@ class KeysCog(commands.Cog):
         if not upd:
             await interaction.followup.send(embed=error_embed("Nothing to edit","Provide note/level/extend_days"), ephemeral=True); return
         await update_license(key, **upd)
-        await interaction.followup.send(embed=success_embed("Edited", f"`{key[:10]}...` updated {list(upd.keys())}"), ephemeral=True)
-        await log_license("Key Edit", str(interaction.user.id), lic.get("app_name",""), key, f"updated {list(upd.keys())}")
+        from bot.embeds import license_embed
+        updated = await get_license(key)
+        e = license_embed(updated, app_name=updated.get("app_name",""))
+        e.add_field(name="Updated Fields", value=f"`{', '.join(upd.keys())}`", inline=False)
+        e.title = f"✓ Edited — {key}"
+        await interaction.followup.send(embed=e, ephemeral=True)
+        await log_license("Key Edit", str(interaction.user.id), lic.get("app_name",""), key, f"updated {list(upd.keys())} — full")
 
 async def setup(bot): await bot.add_cog(KeysCog(bot))

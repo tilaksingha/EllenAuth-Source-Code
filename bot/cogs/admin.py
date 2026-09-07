@@ -39,9 +39,10 @@ class AdminCog(commands.Cog):
             from api.helpers import list_licenses
             licenses = await list_licenses(app_name, ownerid, limit=1000)
             total = len(licenses); active = sum(1 for l in licenses if l["status"]=="active"); banned=sum(1 for l in licenses if l["status"]=="banned"); paused=0; sessions=0; vars_c=0
-        e = brand_embed(f"Stats {app_name} — ownerid `{ownerid}` v`{app['version']}`")
-        e.add_field(name="Keys", value=f"Total {total}\nActive {active}\nBanned {banned}\nPaused {paused}", inline=True)
-        e.add_field(name="Sessions/Vars", value=f"{sessions}/{vars_c}", inline=True)
+        e = brand_embed(f"Stats {app_name} — FULL — ownerid `{ownerid}` v`{app['version']}`")
+        e.add_field(name="Keys — FULL", value=f"`Total` `{total}`\n`Active` `{active}`\n`Banned` `{banned}`\n`Paused` `{paused}`\n`Expired` `{total-active-banned-paused}`", inline=True)
+        e.add_field(name="Sessions/Vars — FULL", value=f"`Sessions` `{sessions}`\n`Vars` `{vars_c}`", inline=True)
+        e.add_field(name="App — FULL", value=f"`name` `{app['name']}`\n`ownerid` `{ownerid}`\n`secret` ```{app['secret']}```\n`seller_key` ```{app['seller_key']}```\n`id` ```{app['id']}```", inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
         await log_admin("Stats", str(interaction.user.id), app_name, f"total {total} active {active}")
 
@@ -56,8 +57,20 @@ class AdminCog(commands.Cog):
             from api.mongo import get_mongo
             users = await get_mongo()["users"].find({"app_name": app_name, "ownerid": client["ownerid"]}).to_list(length=15)
             if not users: await interaction.followup.send(embed=brand_embed("No users",""), ephemeral=True); return
-            e = brand_embed(f"Users {app_name} ({len(users)})")
-            for u in users: e.add_field(name=u.get("username","?"), value=f"banned:{u.get('banned')} hwid `{u.get('hwid','')[:6] if u.get('hwid') else 'none'}`", inline=False)
+            e = brand_embed(f"Users {app_name} ({len(users)}) — FULL")
+            for u in users:
+                hwid_full = u.get('hwid') or 'not bound'
+                hwid_disp = f"```{hwid_full}```" if u.get('hwid') else "`not bound`"
+                val = (
+                    f"`username` `{u.get('username','?')}` • `banned` `{u.get('banned')}`\n"
+                    f"`HWID` {hwid_disp}\n"
+                    f"`IP` `{u.get('ip','?')}` • `license_id` `{u.get('license_id','?')}`\n"
+                    f"`id` ```{u.get('id')}```"
+                )
+                if u.get("created_at"):
+                    try: val += f"\n`created` <t:{int(u['created_at'].timestamp())}:R>"
+                    except: pass
+                e.add_field(name=f"{u.get('username','?')} — FULL", value=val[:1024], inline=False)
             await interaction.followup.send(embed=e, ephemeral=True)
             await log_admin("User List", str(interaction.user.id), app_name, f"{len(users)} users")
 
@@ -82,8 +95,17 @@ class AdminCog(commands.Cog):
         from api.helpers import list_variables
         vars_ = await list_variables(app_name, client["ownerid"])
         if not vars_: await interaction.followup.send(embed=brand_embed("No vars",""), ephemeral=True); return
-        e = brand_embed(f"Vars {app_name}")
-        for v in vars_: e.add_field(name=v["var_id"], value=f"`{v['value'][:80]}...` authed={v.get('authed')}", inline=False)
+        e = brand_embed(f"Vars {app_name} — FULL ({len(vars_)})")
+        for v in vars_:
+            # Full value in code block
+            val = f"```{v['value']}```\n`authed` `{v.get('authed')}` • `var_id` `{v['var_id']}`"
+            if v.get("created_at"):
+                try: val += f"\n`created` <t:{int(v['created_at'].timestamp())}:R>"
+                except: pass
+            if len(val) > 1024:
+                # split large var values across fields (Discord limit)
+                val = f"```{v['value'][:900]}... (truncated {len(v['value'])} chars)```\n`authed` `{v.get('authed')}`"
+            e.add_field(name=f"{v['var_id']} — FULL", value=val[:1024], inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
         await log_admin("Var List", str(interaction.user.id), app_name, f"{len(vars_)} vars")
 
@@ -113,9 +135,14 @@ class AdminCog(commands.Cog):
         if settings.is_mongo:
             from api.mongo import get_mongo
             import datetime
-            await get_mongo()["blacklists"].insert_one({"app_name": app_name, "ownerid": client["ownerid"], "hwid": hwid[:20]+"..." if hwid and len(hwid)>20 else hwid, "ip": ip, "created_at": datetime.datetime.now(datetime.timezone.utc)})
-            await interaction.followup.send(embed=success_embed("Blacklisted", f"hwid `{hwid[:10] if hwid else ''}...` ip `{ip}` for `{app_name}`"), ephemeral=True)
-            await log_admin("Blacklist Add", str(interaction.user.id), app_name, f"hwid {hwid[:10] if hwid else ''} ip {ip}")
+            # Store FULL hwid (no truncation) — was truncated before
+            await get_mongo()["blacklists"].insert_one({"app_name": app_name, "ownerid": client["ownerid"], "hwid": hwid, "ip": ip, "created_at": datetime.datetime.now(datetime.timezone.utc)})
+            e = success_embed("Blacklisted — FULL", f"For `{app_name}`")
+            if hwid: e.add_field(name="HWID — FULL", value=f"```{hwid}```", inline=False)
+            if ip: e.add_field(name="IP — FULL", value=f"```{ip}```", inline=False)
+            e.add_field(name="App", value=f"`{app_name}` `ownerid` `{client['ownerid']}`", inline=False)
+            await interaction.followup.send(embed=e, ephemeral=True)
+            await log_admin("Blacklist Add", str(interaction.user.id), app_name, f"hwid {hwid} ip {ip}")
 
     @app_commands.command(name="sessions", description="List recent sessions (data)")
     async def sessions(self, interaction: discord.Interaction, app_name: str):
@@ -126,8 +153,20 @@ class AdminCog(commands.Cog):
             from api.mongo import get_mongo
             sess = await get_mongo()["sessions"].find({"app_name": app_name, "ownerid": client["ownerid"]}).sort("created_at", -1).to_list(length=10)
             if not sess: await interaction.followup.send(embed=brand_embed("No sessions",""), ephemeral=True); return
-            e = brand_embed(f"Sessions {app_name}")
-            for s in sess: e.add_field(name=s["token"][:10]+"...", value=f"hwid `{s.get('hwid','')[:6]}...` ip `{s.get('ip')}`", inline=False)
+            e = brand_embed(f"Sessions {app_name} — FULL ({len(sess)})")
+            for s in sess:
+                token_full = s.get("token") or s.get("id") or "?"
+                hwid_full = s.get("hwid") or "?"
+                val = (
+                    f"`token` ```{token_full}```\n"
+                    f"`hwid` ```{hwid_full}```\n"
+                    f"`IP` `{s.get('ip','?')}` • `validated` `{s.get('validated')}`\n"
+                    f"`app` `{s.get('app_name')}` `ownerid` `{s.get('ownerid')}`"
+                )
+                if s.get("created_at"):
+                    try: val += f"\n`created` <t:{int(s['created_at'].timestamp())}:R>"
+                    except: pass
+                e.add_field(name=f"{token_full[:12]}... — FULL", value=val[:1024], inline=False)
             await interaction.followup.send(embed=e, ephemeral=True)
             await log_admin("Sessions", str(interaction.user.id), app_name, f"{len(sess)} sessions")
 

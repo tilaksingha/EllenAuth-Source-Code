@@ -64,10 +64,17 @@ class ApplicationsCog(commands.Cog):
                 await interaction.followup.send(embed=error_embed("Exists", f"App `{name}` already for ownerid `{ownerid}`"), ephemeral=True)
                 return
             app = await create_app(name, ownerid, discord_id, version)
-            e = success_embed("Application Created", f"**{app['name']}** — `name` `{app['name']}` `ownerid` `{app['ownerid']}` `version` `{app['version']}`")
-            e.add_field(name="ownerid (static)", value=f"```{app['ownerid']}```", inline=False)
-            e.add_field(name="secret (64, SDK `secret`)", value=f"```{app['secret'][:12]}... (full shown once)```", inline=False)
+            e = success_embed("Application Created — FULL DETAILS (copy for SDK)", f"**{app['name']}** — `name` `{app['name']}` `ownerid` `{app['ownerid']}` `version` `{app['version']}`")
+            e.add_field(name="app name", value=f"```{app['name']}```", inline=False)
+            e.add_field(name="ownerid (static, 10) — FULL", value=f"```{app['ownerid']}```", inline=False)
+            e.add_field(name="secret (64, SDK `secret`) — FULL", value=f"```{app['secret']}```", inline=False)
+            e.add_field(name="seller_key — FULL", value=f"```{app['seller_key']}```", inline=False)
             e.add_field(name="version", value=f"`{app['version']}`", inline=True)
+            e.add_field(name="HWID Lock", value=f"`{app.get('hwid_lock')}` (per-key, WindowsIdentity SID)", inline=True)
+            e.add_field(name="Enabled", value=f"`{app.get('enabled')}`", inline=True)
+            e.add_field(name="App ID — FULL", value=f"```{app['id']}```", inline=False)
+            e.add_field(name="SDK Example (C# / .NET)", value=f"```cs\nnew EllenAuth(\"{app['name']}\", \"{app['ownerid']}\", \"{app['secret']}\", \"{app['version']}\")\n```", inline=False)
+            e.add_field(name="Next", value="`app-list` → overview • `app-info` → full • `key-create` → RAFF-XXXX keys", inline=False)
             await interaction.followup.send(embed=e, ephemeral=True)
             clog_success(f"App created {name} ownerid {ownerid} user {discord_id}")
             await log_application("App Create", discord_id, name, f"ownerid `{ownerid}` version `{version}`")
@@ -95,9 +102,25 @@ class ApplicationsCog(commands.Cog):
             if not apps:
                 await interaction.followup.send(embed=error_embed("No apps", "Use `/app-create` — default 1 app limit (premium unlimited)"), ephemeral=True)
                 return
-            e = brand_embed(f"Your Applications ({len(apps)}) — {settings.auth_name}")
-            for a in apps[:25]:
-                e.add_field(name=f"{a['name']} v{a['version']}", value=f"`ownerid` `{a['ownerid']}` • `id` `{a['id'][:8]}...`", inline=False)
+            e = brand_embed(f"Your Applications ({len(apps)}) — FULL DETAILS — {settings.auth_name}", f"All apps for ownerid `{client['ownerid']}` — full secrets/seller_keys/hwids shown below (ephemeral, only you see)")
+            for a in apps[:10]:
+                # FULL per-app block — one field per app fits within 1024 chars (secret 64 + seller ~ 40 + id 36)
+                val = (
+                    f"`ownerid` `{a['ownerid']}`\n"
+                    f"`version` `{a['version']}` • `hwid_lock` `{a.get('hwid_lock')}` • `enabled` `{a.get('enabled')}`\n"
+                    f"`secret` ```{a['secret']}```\n"
+                    f"`seller_key` ```{a['seller_key']}```\n"
+                    f"`app id` ```{a['id']}```"
+                )
+                if a.get("created_at"):
+                    try:
+                        val += f"\n`created` <t:{int(a['created_at'].timestamp())}:F>"
+                    except:
+                        val += f"\n`created` {a['created_at']}"
+                e.add_field(name=f"{a['name']} v{a['version']}", value=val[:1024], inline=False)
+            if len(apps) > 10:
+                e.add_field(name="More", value=f"*+{len(apps)-10} more — use `/app-info name:<app>` for full detail of any app*", inline=False)
+            e.set_footer(text=f"{settings.auth_name} • {len(apps)} app(s) • Full data • /app-info for single app")
             await interaction.followup.send(embed=e, ephemeral=True)
             clog_info(f"App list {interaction.user.id} count {len(apps)}")
             await log_application("App List", str(interaction.user.id), f"{len(apps)} apps", detail=f"listed {len(apps)}")
@@ -128,10 +151,12 @@ class ApplicationsCog(commands.Cog):
             if not app:
                 await interaction.followup.send(embed=error_embed("Not found", f"No `{name}` for your ownerid `{client['ownerid']}`"), ephemeral=True)
                 return
-            e = brand_embed(f"{app['name']}", color=0x3498DB)
-            e.add_field(name="app name", value=f"`{app['name']}`", inline=True)
-            e.add_field(name="ownerid", value=f"`{app['ownerid']}`", inline=True)
-            e.add_field(name="version", value=f"`{app['version']}`", inline=True)
+            # FULL details — single command shows everything (no need for multiple)
+            from bot.embeds import app_embed
+            # Build comprehensive embed (not just 3 fields) — use app_embed full
+            e = app_embed(app)
+            # Also ensure SDK snippet present if not in app_embed
+            e.add_field(name="SDK (copy)", value=f"```cs\nnew EllenAuth(\"{app['name']}\", \"{app['ownerid']}\", \"{app['secret']}\", \"{app['version']}\")\n// HWID = WindowsIdentity.GetCurrent().User.Value (SID)\n```", inline=False)
             await interaction.followup.send(embed=e, ephemeral=True)
             await log_application("App Info", str(interaction.user.id), name, f"viewed")
         except Exception as ex:
@@ -205,9 +230,19 @@ class ApplicationsCog(commands.Cog):
             if what in ("seller_key", "both"): upd["seller_key"] = generate_seller_key()
             if settings.is_mongo:
                 await get_mongo()["applications"].update_one({"name": name, "ownerid": client["ownerid"]}, {"$set": upd})
-            await interaction.followup.send(embed=success_embed("Regenerated", f"`{what}` for `{name}` (redacted in logs)"), ephemeral=True)
+            # Fetch updated app for full display
+            updated = await get_app(name, client["ownerid"])
+            e = success_embed("Regenerated — FULL NEW VALUES (update SDK!)", f"`{what}` for `{name}`")
+            if what in ("secret", "both"):
+                e.add_field(name="NEW secret (64) — FULL", value=f"```{updated['secret']}```", inline=False)
+            if what in ("seller_key", "both"):
+                e.add_field(name="NEW seller_key — FULL", value=f"```{updated['seller_key']}```", inline=False)
+            e.add_field(name="ownerid", value=f"`{updated['ownerid']}`", inline=True)
+            e.add_field(name="version", value=f"`{updated['version']}`", inline=True)
+            e.add_field(name="App ID", value=f"`{updated['id']}`", inline=True)
+            await interaction.followup.send(embed=e, ephemeral=True)
             clog_info(f"App regen {name} {what} by {interaction.user.id}")
-            await log_application("App Regen Secret", str(interaction.user.id), name, f"{what} regenerated (redacted)")
+            await log_application("App Regen Secret", str(interaction.user.id), name, f"{what} regenerated")
         except Exception as ex:
             clog_error(f"App regen error {ex}")
             try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:100]), ephemeral=True)

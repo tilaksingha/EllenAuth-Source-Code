@@ -33,11 +33,12 @@ class ClientsCog(commands.Cog):
             await log_client("Register (already)", discord_id, f"ownerid `{existing['ownerid']}` premium `{existing.get('premium')}`")
             return
         client = await ensure_client(discord_id)
-        e = success_embed("Registered", f"Welcome to **{settings.auth_name}**!")
-        e.add_field(name="ownerid (10 chars)", value=f"```{client['ownerid']}```", inline=False)
-        e.add_field(name="secret (64)", value=f"```{client['secret'][:12]}...``` (full in /details)", inline=False)
+        e = success_embed("Registered — FULL CREDENTIALS (copy for SDK)", f"Welcome to **{settings.auth_name}**!")
+        e.add_field(name="ownerid (10 chars) — FULL", value=f"```{client['ownerid']}```", inline=False)
+        e.add_field(name="secret (64) — FULL", value=f"```{client['secret']}```", inline=False)
         e.add_field(name="version", value=f"`{client['version']}`", inline=True)
-        e.add_field(name="Use in SDK", value="`api = new api(name, ownerid, secret, version)`", inline=False)
+        e.add_field(name="Use in SDK", value=f"```cs\nnew EllenAuth(myAppName, \"{client['ownerid']}\", \"{client['secret']}\", \"{client['version']}\")\n```", inline=False)
+        e.add_field(name="Next", value="`/details` → full app overview • `/app-create` → make app • then `/key-create`", inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
         clog_success(f"Client registered {discord_id} -> {client['ownerid']}")
         await log_client("Register", discord_id, f"ownerid `{client['ownerid']}`")
@@ -65,16 +66,29 @@ class ClientsCog(commands.Cog):
             return
         from api.helpers import list_apps_by_ownerid
         apps = await list_apps_by_ownerid(c["ownerid"])
-        app_names = ", ".join(f"`{a['name']}`" for a in apps) if apps else "*none — use /app-create*"
-        e = brand_embed(f"Details for {interaction.user.display_name}", f"**{settings.auth_name}** login: `app name` + `client id` + `secret` + `version`")
-        e.add_field(name="client id (ownerid)", value=f"```{c['ownerid']}```", inline=False)
-        e.add_field(name="secret (64)", value=f"```{c.get('secret','') }```", inline=False)
-        e.add_field(name="version", value=f"`{c.get('version','1.0')}`", inline=True)
+        e = brand_embed(f"Details for {interaction.user.display_name} — FULL", f"**{settings.auth_name}** login: `app name` + `client id` + `secret` + `version` — all data below (ephemeral)")
+        e.add_field(name="client id (ownerid) — FULL", value=f"```{c['ownerid']}```", inline=False)
+        e.add_field(name="secret (64) — FULL", value=f"```{c.get('secret','')}```", inline=False)
+        e.add_field(name="version — FULL", value=f"```{c.get('version','1.0')}```", inline=False)
         e.add_field(name="premium", value=f"`{c.get('premium')}`", inline=True)
-        e.add_field(name="limits", value=f"max_apps `{c.get('limits',{}).get('max_apps')}` • max_keys `{c.get('limits',{}).get('max_keys_per_app')}`", inline=False)
-        e.add_field(name=f"Applications ({len(apps)})", value=app_names, inline=False)
-        e.add_field(name="How end-user logs in", value=f"`new api(name=\"<app>\", ownerid=\"{c['ownerid']}\", secret=\"...\", version=\"{c.get('version','1.0')}\")` then `init(); license(\"RAFF-XXXX...\")`", inline=False)
-        e.set_footer(text="Change via /update-client-id, /update-client-secret, /update-client-version")
+        e.add_field(name="Discord ID", value=f"`{c.get('discord_id')}` (<@{c.get('discord_id')}>)", inline=True)
+        e.add_field(name="limits — FULL", value=f"`max_apps` `{c.get('limits',{}).get('max_apps')}` • `max_keys_per_app` `{c.get('limits',{}).get('max_keys_per_app')}` • features `{c.get('limits',{}).get('features')}`", inline=False)
+        if c.get("created_at"):
+            try: e.add_field(name="Created", value=f"<t:{int(c['created_at'].timestamp())}:F>", inline=True)
+            except: pass
+        # Full app details section (no need for separate /app-list)
+        if apps:
+            app_block = ""
+            for a in apps[:10]:
+                app_block += f"**{a['name']}** `v{a['version']}` `id` `{a['id']}`\n`ownerid` `{a['ownerid']}`\n`secret` ```{a['secret']}```\n`seller_key` ```{a['seller_key']}```\n`hwid_lock` `{a.get('hwid_lock')}` `enabled` `{a.get('enabled')}`\n\n"
+            # Split if >1024
+            for chunk in [app_block[i:i+1024] for i in range(0, len(app_block), 1024)]:
+                if chunk.strip():
+                    e.add_field(name=f"Applications ({len(apps)}) — FULL", value=chunk[:1024], inline=False)
+        else:
+            e.add_field(name=f"Applications (0)", value="*none — use /app-create*", inline=False)
+        e.add_field(name="SDK Example — FULL", value=f"```cs\nnew EllenAuth(\"raff2\", \"{c['ownerid']}\", \"{c.get('secret','')}\", \"{c.get('version','1.0')}\")\n// then auth.InitAsync(); auth.LicenseAsync(\"RAFF-XXXX-...\")\n```", inline=False)
+        e.set_footer(text="Full credentials • Change via /update-client-id, /update-client-secret, /update-client-version • /app-info for one app")
         await interaction.followup.send(embed=e, ephemeral=True)
         info(f"[CLIENT] details viewed {c['discord_id']} apps {len(apps)}")
         await log_client("Details", c['discord_id'], f"apps {len(apps)}", success_flag=True)
@@ -104,9 +118,9 @@ class ClientsCog(commands.Cog):
             if new_secret == "": new_secret = None
         ok, msg = await update_client_secret(str(interaction.user.id), new_secret)
         if ok:
-            await interaction.followup.send(embed=success_embed("Secret updated", f"New `secret` = ```{msg[:24]}...``` (full in /details) — update SDK!"), ephemeral=True)
+            await interaction.followup.send(embed=success_embed("Secret updated — FULL", f"New `secret` = ```{msg}``` — update SDK! Full shown above"), ephemeral=True)
             clog_success(f"Client {interaction.user.id} secret updated")
-            await log_client("Update Secret", str(interaction.user.id), "secret regenerated (redacted)")
+            await log_client("Update Secret", str(interaction.user.id), f"new secret `{msg}`")
         else:
             await interaction.followup.send(embed=error_embed("Failed", msg), ephemeral=True)
             await log_client("Update Secret Failed", str(interaction.user.id), msg, success_flag=False)
@@ -137,9 +151,17 @@ class ClientsCog(commands.Cog):
         if not clients:
             await interaction.followup.send(embed=brand_embed("No clients", "No one registered yet"), ephemeral=True)
             return
-        e = brand_embed(f"Clients ({len(clients)})")
-        for c in clients[:20]:
-            e.add_field(name=f"<@{c['discord_id']}> `{c['ownerid']}`", value=f"premium `{c.get('premium')}` • `{c.get('version','1.0')}`", inline=False)
+        e = brand_embed(f"Clients ({len(clients)}) — FULL")
+        for c in clients[:10]:
+            val = (
+                f"`ownerid` `{c['ownerid']}` • `version` `{c.get('version','1.0')}` • `premium` `{c.get('premium')}`\n"
+                f"`secret` ```{c.get('secret','?')}```\n"
+                f"`Discord` <@{c['discord_id']}> `ID` `{c['discord_id']}`\n"
+                f"`limits` `max_apps` `{c.get('limits',{}).get('max_apps')}` `max_keys` `{c.get('limits',{}).get('max_keys_per_app')}`"
+            )
+            e.add_field(name=f"{c['discord_id']} — {c['ownerid']} — FULL", value=val[:1024], inline=False)
+        if len(clients) > 10:
+            e.add_field(name="More", value=f"*+{len(clients)-10} more — use /client-info <id>*", inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
         info(f"[OWNER] client-list by {interaction.user.id} count {len(clients)}")
         await log_owner("Client List", str(interaction.user.id), f"count {len(clients)}", f"viewed {len(clients)} clients")
@@ -159,10 +181,17 @@ class ClientsCog(commands.Cog):
         if not c:
             await interaction.followup.send(embed=error_embed("Not found", f"No client `{user}`"), ephemeral=True)
             return
-        e = brand_embed(f"Client {c['discord_id']}")
-        e.add_field(name="ownerid", value=f"`{c['ownerid']}`", inline=False)
-        e.add_field(name="version", value=f"`{c.get('version','1.0')}`", inline=True)
-        e.add_field(name="premium", value=str(c.get("premium")), inline=True)
+        e = brand_embed(f"Client {c['discord_id']} — FULL")
+        e.add_field(name="ownerid — FULL", value=f"```{c['ownerid']}```", inline=False)
+        e.add_field(name="secret (64) — FULL", value=f"```{c.get('secret','?')}```", inline=False)
+        e.add_field(name="version — FULL", value=f"```{c.get('version','1.0')}```", inline=False)
+        e.add_field(name="premium", value=f"`{c.get('premium')}`", inline=True)
+        e.add_field(name="Discord", value=f"<@{c['discord_id']}> `ID` `{c['discord_id']}`", inline=True)
+        e.add_field(name="limits — FULL", value=f"`max_apps` `{c.get('limits',{}).get('max_apps')}` • `max_keys` `{c.get('limits',{}).get('max_keys_per_app')}` • `features` `{c.get('limits',{}).get('features')}`", inline=False)
+        if c.get("created_at"):
+            try: e.add_field(name="Created", value=f"<t:{int(c['created_at'].timestamp())}:F>", inline=True)
+            except: e.add_field(name="Created", value=str(c["created_at"]), inline=True)
+        e.add_field(name="SDK Example", value=f"```cs\nnew EllenAuth(myApp, \"{c['ownerid']}\", \"{c.get('secret','')}\", \"{c.get('version','1.0')}\")\n```", inline=False)
         await interaction.followup.send(embed=e, ephemeral=True)
         await log_owner("Client Info", str(interaction.user.id), user, f"viewed {c['discord_id']}")
 
