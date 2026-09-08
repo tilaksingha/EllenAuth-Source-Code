@@ -338,7 +338,7 @@ Project Raff / ELLEN AUTH v2.3
 
 **Project Raff — ELLEN AUTH** • `1545410426588897401` • `tilaksingha/RAFF_AUTH`
 
-*Built from scratch, for Project Raff, by Project Raff. No third-party auth mentioned.*
+*Built from scratch, for Project Raff, by Project Raff.With Love. No third-party auth mentioned.*
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=6A0DAD&height=100&section=footer&text=ELLEN%20AUTH&fontSize=40&fontColor=ffffff&animation=fadeIn" />
 
