@@ -3,8 +3,20 @@ services:
   raff-auth:
     build: .
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:${API_PORT:-8000}"
     env_file: .env
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=${API_PORT:-8000}
+      - MONGODB_URI=${MONGODB_URI}
+      - DISCORD_TOKEN=${DISCORD_TOKEN}
+      - SECRET_KEY=${SECRET_KEY}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
     volumes:
       - ./raff_auth.db:/app/raff_auth.db
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client; c=http.client.HTTPConnection('127.0.0.1',${API_PORT:-8000},timeout=2); c.request('GET','/health'); exit(0 if c.getresponse().status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

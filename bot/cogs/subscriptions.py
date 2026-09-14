@@ -33,16 +33,16 @@ async def sub_autocomplete(interaction: discord.Interaction, current: str):
 class SubscriptionsCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    @app_commands.command(name="sub-create", description="Create subscription (shared across your apps) — level 1-10")
-    @app_commands.describe(name="subscription name (unique per ownerid)", level="level 1-10")
+    @app_commands.command(name="sub-create", description="Create subscription (shared across your apps) — level 1-9999")
+    @app_commands.describe(name="subscription name (unique per ownerid)", level="level 1-9999")
     async def sub_create(self, interaction: discord.Interaction, name: str, level: int):
         await interaction.response.defer(ephemeral=True)
         await init_mongo()
         client = await get_client_by_discord(str(interaction.user.id))
         if not client:
             await interaction.followup.send(embed=error_embed("Not registered", "Use `/register` first"), ephemeral=True); return
-        if not 1 <= level <= 10:
-            await interaction.followup.send(embed=error_embed("Invalid level", "1-10"), ephemeral=True); return
+        if not 1 <= level <= 9999:
+            await interaction.followup.send(embed=error_embed("Invalid level", "1-9999"), ephemeral=True); return
         try:
             sub = await create_subscription(client["ownerid"], name.strip(), level, created_by=str(interaction.user.id))
         except ValueError as ve:

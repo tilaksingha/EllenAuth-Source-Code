@@ -1,8 +1,8 @@
 """
-RAFF AUTH — Models (from scratch, KeyAuth-inspired, Discord-owned)
+RAFF AUTH — Models (from scratch, EllenAuth-inspired, Discord-owned)
 Spec: Exactly two core entities required — Application & Login Credential (Key).
 Application params per spec: app name, ownerid, secret, app version (plus internal id/created_at).
-Keyauth addition: seller_key (internal, for seller API) and hwid_lock/enabled for flexibility.
+EllenAuth addition: seller_key (internal, for seller API) and hwid_lock/enabled for flexibility.
 """
 import uuid
 from datetime import datetime, timezone

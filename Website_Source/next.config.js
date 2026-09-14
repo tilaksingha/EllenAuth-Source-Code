@@ -1,0 +1,19 @@
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+  async rewrites() {
+    const raffApi = process.env.RAFF_API || process.env.NEXT_PUBLIC_RAFF_API || "http://localhost:8000";
+    return [
+      {
+        source: "/api/raff/:path*",
+        destination: `${raffApi}/api/:path*`,
+      },
+      {
+        source: "/api/web/:path*",
+        destination: `${raffApi}/api/web/:path*`,
+      },
+    ];
+  },
+};
+
+module.exports = nextConfig;

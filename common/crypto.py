@@ -1,5 +1,5 @@
 """
-RAFF AUTH — Crypto helpers (rewritten, KeyAuth-style)
+RAFF AUTH — Crypto helpers (rewritten, EllenAuth-style)
 - Key format RAFF-XXXX-XXXX-XXXX-XXXX
 - bcrypt via `bcrypt` lib directly (avoids passlib+bcrypt 5.0 wrap bug)
 """

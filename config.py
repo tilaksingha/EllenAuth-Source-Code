@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     bot_invite_link: str = Field(default="https://discord.com/oauth2/authorize?client_id=1545410426588897401&scope=bot+applications.commands&permissions=8", alias="BOT_INVITE_LINK")
     support_server_link: str = Field(default="https://discord.gg/raff", alias="SUPPORT_SERVER_LINK")
     shard_count: int = Field(default=0, alias="SHARD_COUNT")
+    # Bot appearance - global (via .env)
+    bot_status: str = Field(default="online", alias="BOT_STATUS")  # online / idle / dnd / invisible / streaming
+    bot_stream_url: str | None = Field(default=None, alias="BOT_STREAM_URL")  # required if BOT_STATUS=streaming
+    bot_status_text: str = Field(default="", alias="BOT_STATUS_TEXT")  # single status fallback
+    bot_statuses: str = Field(default="", alias="BOT_STATUSES")  # JSON array or comma separated: e.g. '["Listening to /help","Watching {usercount} users"]'
+    # Per-guild bot appearance is via /botappearance command (premium+owner)
 
     # AI — all confidential via env (per spec: every AI we use)
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
@@ -93,6 +99,42 @@ class Settings(BaseSettings):
             "shard": self.webhook_shard or self.webhook_7,
         }
         return mapping.get(kind, "")
+
+    @property
+    def bot_statuses_list(self) -> list[str]:
+        # Parse BOT_STATUSES as JSON array or comma separated, fallback to BOT_STATUS_TEXT, then defaults
+        raw = (self.bot_statuses or "").strip()
+        if raw:
+            # Try JSON
+            try:
+                import json as _j
+                v = _j.loads(raw)
+                if isinstance(v, list):
+                    return [str(x).strip() for x in v if str(x).strip()]
+            except: pass
+            # Fallback comma / semicolon / newline
+            for sep in [";", "\n"]:
+                if sep in raw:
+                    return [p.strip() for p in raw.split(sep) if p.strip()]
+            if "," in raw:
+                return [p.strip() for p in raw.split(",") if p.strip()]
+            return [raw]
+        if self.bot_status_text and self.bot_status_text.strip():
+            return [self.bot_status_text.strip()]
+        # Defaults — rotated every 10s, supports placeholders {usercount} {servercount} {uptime}
+        return [
+            "Listening to /help",
+            "Watching {usercount} users",
+            "Playing with ELLEN AUTH",
+            "Watching {servercount} servers",
+        ]
+
+    @property
+    def bot_status_resolved(self) -> str:
+        s = (self.bot_status or "online").lower().strip()
+        if s in ("online","idle","dnd","invisible","offline","streaming"):
+            return s
+        return "online"
 
 settings = Settings()
 BOT_ID = settings.discord_bot_id or "1545410426588897401"

@@ -34,13 +34,13 @@ class KeysCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
     @app_commands.command(name="key-create", description="Create license keys (login credential) for app — optional subscription (default 'default' level 1)")
-    @app_commands.describe(app_name="app name", amount="1-100", duration_days="0=lifetime", level="1-10 (ignored if subscription given)", note="note", hwid_lock="lock to HWID (WindowsIdentity SID) — per key", subscription="subscription name (optional, default 'default')")
+    @app_commands.describe(app_name="app name", amount="1-99990", duration_days="0=lifetime", level="1-9999 (ignored if subscription given)", note="note", hwid_lock="lock to HWID (WindowsIdentity SID) — per key", subscription="subscription name (optional, default 'default')")
     @app_commands.choices(hwid_lock=[app_commands.Choice(name="True (lock to HWID)", value="True"), app_commands.Choice(name="False (no lock)", value="False")])
     @app_commands.autocomplete(subscription=subscription_autocomplete)
     async def key_create(self, interaction: discord.Interaction, app_name: str, hwid_lock: str, amount: int = 1, duration_days: int = 30, level: int = 1, note: str | None = None, subscription: str | None = None):
         await interaction.response.defer(ephemeral=True)
         if not 1 <= amount <= 100:
-            await interaction.followup.send(embed=error_embed("Invalid", "1-100"), ephemeral=True); return
+            await interaction.followup.send(embed=error_embed("Invalid", "1-99990"), ephemeral=True); return
         await init_mongo()
         client = await get_client_by_discord(str(interaction.user.id))
         if not client:
@@ -219,7 +219,7 @@ class KeysCog(commands.Cog):
         await log_license("Key Reset HWID", str(interaction.user.id), lic.get("app_name",""), key, "HWID reset — full")
 
     @app_commands.command(name="key-edit", description="Edit key note/level/expiry/subscription")
-    @app_commands.describe(key="key", note="new note", level="new level 1-10", extend_days="extend expiry by days (0=lifetime)", subscription="new subscription (optional)")
+    @app_commands.describe(key="key", note="new note", level="new level 1-9999", extend_days="extend expiry by days (0=lifetime)", subscription="new subscription (optional)")
     @app_commands.autocomplete(subscription=subscription_autocomplete)
     async def key_edit(self, interaction: discord.Interaction, key: str, note: str | None = None, level: int | None = None, extend_days: int | None = None, subscription: str | None = None):
         await interaction.response.defer(ephemeral=True); await init_mongo()
@@ -245,7 +245,7 @@ class KeysCog(commands.Cog):
             except Exception as ex:
                 await interaction.followup.send(embed=error_embed("Subscription error", str(ex)), ephemeral=True); return
         elif level is not None:
-            if not 1 <= level <= 10: await interaction.followup.send(embed=error_embed("Invalid level","1-10"), ephemeral=True); return
+            if not 1 <= level <= 9999: await interaction.followup.send(embed=error_embed("Invalid level","1-9999"), ephemeral=True); return
             upd["level"] = level
         if extend_days is not None:
             from datetime import datetime, timezone, timedelta

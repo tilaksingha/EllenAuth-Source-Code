@@ -23,8 +23,8 @@ class AppResponse(BaseModel):
         from_attributes = True
 
 class LicenseCreate(BaseModel):
-    amount: int = Field(default=1, ge=1, le=100)
-    level: int = Field(default=1, ge=1, le=10)
+    amount: int = Field(default=1, ge=1, le=99990)
+    level: int = Field(default=1, ge=1, le=9999)
     duration_days: int | None = Field(default=30)
     note: str | None = None
     prefix: str | None = None

@@ -37,7 +37,7 @@ def main():
         print(f"[RAFF] Session {auth.session_token[:12]}... validated={auth.validate()}")
     except RaffAuthError as e:
         print(f"[RAFF] License failed: {e}")
-        # KeyAuth-style: block execution
+        # EllenAuth-style: block execution
         input("Press Enter to exit..."); sys.exit(1)
 
     # Optional: fetch remote var (kill-switch, discord link, etc.)

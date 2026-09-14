@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Project-Raff-6A0DAD?style=for-the-badge&labelColor=0f0f12&logo=dependabot&logoColor=white" />
   <img src="https://img.shields.io/badge/Auth-ELLEN-6A0DAD?style=for-the-badge&labelColor=0f0f12&logo=shield&logoColor=white" />
   <img src="https://custom-icon-badges.demolab.com/badge/license-ELLEN%20Limited-6A0DAD?style=for-the-badge&labelColor=0f0f12&logo=law" />
-  <img src="https://img.shields.io/badge/version-2.3-0f0f12?style=for-the-badge&labelColor=6A0DAD" />
+  <img src="https://img.shields.io/badge/version-2.4-0f0f12?style=for-the-badge&labelColor=6A0DAD" />
 </p>
 
 <p>
@@ -219,17 +219,21 @@ python -m bot.main
 
 ## 💬 Discord — Your Panel
 
-> Every action → terminal `common/console.py` purple banner + `common/emojis.py` + webhook `WEBHOOK_*` (redacted).
+> Every action → terminal `common/console.py` purple banner + `common/emojis.py` + webhook `WEBHOOK_*` (redacted). Voice 24/7 auto-rejoins on restart via Mongo `vc_247`.
 
 | Audience | Commands (autocomplete on typing) |
 |---|---|
-| **Everyone** | `/register` → `ownerid` `secret` `version` <br> `/details` → **`client id`, `secret` (64 `b288...9347b`), `version` + app names** (the `4` login params) <br> `/my-ownerid` |
+| **Everyone** | `/register` *(→ website* `https://yourdomain.com/signup` *)* → then `/connect email password security_code`<br>`/details` → **`client id`, `secret` (64 `b288...9347b`), `version` + app names** (the `4` login params) <br> `/my-ownerid` `/connect` `/disconnect` (Yes/No buttons) |
 | **Your creds (changeable)** | `/update-client-id` `10 A-Z0-9` <br> `/update-client-secret` `64 hex` or auto <br> `/update-client-version` `2.5` (cascades to apps) |
-| **Apps** | `/app-create` `name version` (1 limit, `premium ∞`) <br> `/app-list` `/app-info` `/app-delete` `/app-regen-secret` |
-| **Keys** (per-key `hwid_lock`) | `/key-create app amount duration level hwid_lock:true/false` <br> `/key-list/info/ban/unban/pause/delete/reset-hwid/edit` |
+| **Apps** | `/app-create` `name [version] [hwid_lock]` (1 limit, `premium ∞`) <br> `/app-list` `/app-info` `/app-delete` `/app-regen-secret` |
+| **Keys** (per-key `hwid_lock` + subs) | `/key-create app amount duration level hwid_lock:true/false [subscription]` <br> `/key-list/info/ban/unban/pause/delete/reset-hwid/edit` <br> supports `subscription:<name>` |
+| **Subscriptions** | `/sub-create name level` `/sub-list` `/sub-info` `/sub-delete` — shared across apps (like apps) |
+| **Users** | `/user-create app username password [subscription]` `/user-list/info/delete/ban/unban/reset-hwid/edit` — per-key hwid_lock true by default |
 | **Data** | `/var-set/list/delete` `/app-stats` `/sessions` `/blacklist-add` |
-| **Owner** | `/client-list/info/set-premium/set-limits` <br> `/serverlist` `10 per msg` <code>1. name | ID: id | Members: count</code> |
-| **Utility** | `/commands` (auto), `/ping` (`bot`/`db`/`api` ms), `/stats` (servers/users/uptime/cpu/load/`shard 0/1`/versions), `/uptime`, `/servercount`, `/help` |
+| **Owner** | `/client-list/info/set-premium/set-limits` <br> `/serverlist` `10 per msg` <code>1. name | ID: id | Members: count</code> <br> `/premiumlist` `10 per msg` (public) |
+| **Bot Appearance** (premium+owner) | `/botappearance [name] [avatar] [avatar_url] [banner] [banner_url] [bio]` — per-server nick/avatar + global banner/bio<br>`bio` stored in DB (`guild_settings` + `bot_config`) + visible as `Playing bio` presence (Discord has no bio API) — `bio:clear` to reset<br>*No args → shows current appearance* |
+| **Voice 24/7 — Marketing** | `/join` → join your VC (moves if needed, checks perms)<br>`/247` *(preferred)* or `/24-7` → Enable/Disable 24/7 button (must be in same VC; persists in `vc_247` Mongo, **rejoins on restart/reload/disconnect**)<br>`/leave` → Yes/No buttons (must be in bot's VC, clears 24/7)<br> *Auto-reconnect via `on_voice_state_update` + `on_ready` stagger* |
+| **Utility** | `/commands` (auto), `/ping` (`bot`/`db`/`api` ms), `/stats` (servers/users/uptime/cpu/load/`shard 0/1`/versions), `/uptime`, `/servercount`, `/usercount`, `/help` (full categorized) |
 | **Mention** | `@ELLEN AUTH` → public embed with quick start + invite/support |
 
 ---
@@ -274,9 +278,14 @@ auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID per-key check
 
 ## 🏔 Hosting — Pterodactyl First
 
-**Pterodactyl:** Panel → Import `pterodactyl/egg.json` → env `DISCORD_TOKEN`, `MONGODB_URI`, `OWNER_IDS`, `WEBHOOK_*`, `SHARD_COUNT` → `bash pterodactyl/start.sh` → purple `ELLEN AUTH READY`.
+**Pterodactyl:** Panel → Import `pterodactyl/egg.json` → env `DISCORD_TOKEN`, `MONGODB_URI`, `OWNER_IDS`, `WEBHOOK_*`, `SHARD_COUNT`, `BOT_STATUS`, `BOT_STATUSES` → `bash pterodactyl/start.sh` → purple `ELLEN AUTH READY`.  
+*Voice:* ensure `PyNaCl` installed (`requirements.txt` includes `discord.py[voice]` + `PyNaCl`). `DISCORD_TOKEN` needs **voice_states** & **members** privileged intents enabled in Developer Portal.
 
-**Docker:** `docker-compose up --build`
+**Docker:** `docker-compose up --build` — exposes `8000` (API) + bot sharded (auto `SHARD_COUNT` or auto). Monte uses `0.0.0.0:8000/health`.
+
+**Voice 24/7 persistence:** `/247` stores `guild_id → channel_id` in Mongo `vc_247`. On `on_ready` (staggered) + `on_voice_state_update` (if kicked/disconnected, rejoin after 3s + retry). Use `{bio}` placeholder in `BOT_STATUSES` to show bio in rotation.
+
+**Bot Appearance:** `OWNER_IDS` premium/owners can `/botappearance` — per-guild `guild.me.edit(nick, avatar)` + global `bot.user.edit(banner)`; `bio` stored in `guild_settings.bio` + `bot_config/global_bio` and shown in presence (`Playing <bio>`) until next 10s rotation; `BOT_STATUSES` supports `{bio}`.
 
 ---
 
@@ -291,13 +300,15 @@ auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID per-key check
 ## 📁 Structure
 
 ```
-Project Raff / ELLEN AUTH v2.3
-├── api/ (FastAPI + motor Mongo 7, per-key hwid_lock)
-├── bot/ (AutoSharded, cogs: clients/applications/keys/admin/utility, emojis, webhook 7)
+Project Raff / ELLEN AUTH v2.4
+├── api/ (FastAPI + motor Mongo 7, per-key hwid_lock, subscriptions/users)
+├── bot/ (AutoSharded, cogs: clients/applications/keys/admin/access/utility/subscriptions/users/connect/botappearance/voice, emojis, webhook 7)
+│   ├── cogs/voice.py — /join /247 (/24-7 alias) /leave + 24/7 vc_247 auto-rejoin (on_ready + on_voice_state_update)
+│   └── cogs/botappearance.py — per-guild nick/avatar + global banner/bio (guild_settings + bot_config, {bio} placeholder in status rotation)
 ├── common/ (console vibrant, webhook dual, emojis, crypto)
-├── clients/ (python/csharp/cpp/java + exe/dll)
-├── web/ (localhost + website_proxy)
-└── pterodactyl/ (egg + start.sh)
+├── clients/ (python/csharp/cpp/java + exe/dll — per-key hwid_lock, version, subscriptions)
+├── web/ (localhost + website_proxy + Website_Source dashboard)
+└── pterodactyl/ (egg + start.sh) / docker-compose.yml
 ```
 
 ---

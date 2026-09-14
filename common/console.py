@@ -102,9 +102,9 @@ def print_banner():
         print(f"{GRAY_DARK}{V}{RESET} {l} {GRAY_DARK}{V}{RESET}")
     # Tagline
     if IS_WIN:
-        tagline = f"{WHITE}Self-Hosted {BRAND_NEON}KeyAuth{WHITE} via Discord  |  MongoDB 7  |  Pterodactyl{RESET}"
+        tagline = f"{WHITE}Self-Hosted {BRAND_NEON}EllenAuth{WHITE} via Discord  |  MongoDB 7  |  Pterodactyl{RESET}"
     else:
-        tagline = f"{WHITE}Self-Hosted {BRAND_NEON}KeyAuth{WHITE} via Discord  •  MongoDB 7  •  Pterodactyl{RESET}"
+        tagline = f"{WHITE}Self-Hosted {BRAND_NEON}EllenAuth{WHITE} via Discord  •  MongoDB 7  •  Pterodactyl{RESET}"
     print(f"{GRAY_DARK}{V}{RESET} {tagline: <66} {GRAY_DARK}{V}{RESET}")
     print(f"{GRAY_DARK}{BL}{H*width}{BR}{RESET}")
     if IS_WIN:

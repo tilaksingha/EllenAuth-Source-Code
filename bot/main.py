@@ -12,15 +12,18 @@ from common.console import print_banner, print_panel, info, success, warn, error
 from common.webhook import log_shard
 import common.emojis as emojis
 
+import os
+
 intents = discord.Intents.default()
 intents.message_content = True
 intents.guilds = True
+intents.voice_states = True
+intents.members = True  # for usercount, voice member checks, and 24/7 rejoin
 
 # Sharding: use AutoShardedBot for Pterodactyl (scales). Shard count auto or via env SHARD_COUNT.
 try:
     shard_count = int(os.getenv("SHARD_COUNT", "0") or 0)
 except: shard_count = 0
-import os
 
 class RaffBot(commands.AutoShardedBot):
     def __init__(self):
@@ -45,17 +48,17 @@ class RaffBot(commands.AutoShardedBot):
         except Exception as e:
             step(2,4, "Connecting MongoDB 7", "fail")
             error(f"Mongo fail: {e}")
-        step(3,4, "Loading cogs clients/applications/keys/admin/utility/subscriptions/users", "...")
+        step(3,4, "Loading cogs clients/applications/keys/admin/utility/subscriptions/users/connect/admin_access/botappearance/voice", "...")
         loaded = 0
-        for ext in ["bot.cogs.clients", "bot.cogs.applications", "bot.cogs.keys", "bot.cogs.admin", "bot.cogs.utility", "bot.cogs.subscriptions", "bot.cogs.users"]:
+        for ext in ["bot.cogs.clients", "bot.cogs.applications", "bot.cogs.keys", "bot.cogs.admin", "bot.cogs.utility", "bot.cogs.subscriptions", "bot.cogs.users", "bot.cogs.connect", "bot.cogs.admin_access", "bot.cogs.botappearance", "bot.cogs.voice"]:
             try:
                 await self.load_extension(ext)
                 loaded += 1
             except Exception as e:
                 error(f"Failed {ext}: {e}")
                 import traceback; traceback.print_exc()
-        step(3,4, f"Loading cogs ({loaded}/7)", "ok")
-        success(f"Cogs loaded {loaded}/7")
+        step(3,4, f"Loading cogs ({loaded}/11)", "ok")
+        success(f"Cogs loaded {loaded}/11")
         step(4,4, "Syncing slash commands", "...")
         try:
             if settings.discord_guild_id:
@@ -82,7 +85,7 @@ class RaffBot(commands.AutoShardedBot):
             print(f"{GRAY}  ----------------------------------------------------------{RESET}")
             print(f"  {CYAN}* Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
             print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
-            print(f"  {BRAND_NEON}* Commands{RESET}  {WHITE}/register -> /details -> /app-create -> /key-create{RESET} {GRAY}|  /help{RESET}")
+            print(f"  {BRAND_NEON}* Commands{RESET}  {WHITE}website signup -> /connect -> /details -> /app-create{RESET} {GRAY}|  /help{RESET}")
             print()
         else:
             print()
@@ -90,9 +93,135 @@ class RaffBot(commands.AutoShardedBot):
             print(f"{GRAY}  ──────────────────────────────────────────────────────────{RESET}")
             print(f"  {CYAN}● Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
             print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
-            print(f"  {BRAND_NEON}● Commands{RESET}  {WHITE}/register → /details → /app-create → /key-create{RESET} {GRAY}•  /help{RESET}")
+            print(f"  {BRAND_NEON}● Commands{RESET}  {WHITE}website signup → /connect → /details → /app-create{RESET} {GRAY}•  /help{RESET}")
             print()
-        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=f"{settings.auth_name} • /help | Project Raff"))
+        # Global appearance from .env — status + rotating status texts every 10s
+        # BOT_STATUS: online/idle/dnd/invisible/streaming, BOT_STREAM_URL required for streaming, BOT_STATUSES array
+        try:
+            await self._start_status_rotation()
+        except Exception as e:
+            warn(f"Status rotation failed: {e}")
+            # Fallback static
+            await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=f"{settings.auth_name} • /help | Project Raff"))
+
+    async def _start_status_rotation(self):
+        # Validate BOT_STATUS
+        raw_status = settings.bot_status_resolved
+        stream_url = settings.bot_stream_url
+        if raw_status == "streaming" and not stream_url:
+            warn("BOT_STATUS=streaming but BOT_STREAM_URL not set — falling back to online")
+            raw_status = "online"
+        # Resolve discord.Status
+        status_map = {
+            "online": discord.Status.online,
+            "idle": discord.Status.idle,
+            "dnd": discord.Status.dnd,
+            "do_not_disturb": discord.Status.dnd,
+            "invisible": discord.Status.invisible,
+            "offline": discord.Status.invisible,
+            "streaming": discord.Status.online,  # streaming still online status
+        }
+        d_status = status_map.get(raw_status, discord.Status.online)
+        # Get rotating texts
+        statuses = settings.bot_statuses_list
+        # If empty, use default
+        if not statuses:
+            statuses = [f"{settings.auth_name} • /help | Project Raff"]
+        # Log
+        info(f"Bot status: {raw_status} ({d_status}) stream={stream_url or '—'} rotating {len(statuses)} texts every 10s")
+        for idx, txt in enumerate(statuses):
+            info(f"  Status[{idx}]: {txt}")
+
+        # Cancel previous task if any
+        if hasattr(self, "_status_task") and getattr(self, "_status_task", None) and not self._status_task.done():
+            self._status_task.cancel()
+            try: await self._status_task
+            except: pass
+
+        async def _rotate():
+            idx = 0
+            # Cache global bio, refresh every 30s (3 cycles)
+            cached_bio = None
+            cached_bio_at = 0
+            while not self.is_closed():
+                try:
+                    # Resolve placeholders {usercount} {servercount} {users} {servers} {uptime} {bio}
+                    raw = statuses[idx % len(statuses)]
+                    # Compute dynamic values
+                    try:
+                        usercount = sum((g.member_count or 0) for g in self.guilds) or len(set(self.get_all_members())) if hasattr(self, "get_all_members") else len(self.guilds)*10
+                    except:
+                        usercount = len(self.guilds)*10
+                    servercount = len(self.guilds)
+                    # Uptime placeholder
+                    try:
+                        delta = __import__("datetime").datetime.now(__import__("datetime").timezone.utc) - getattr(self, "start_time", __import__("datetime").datetime.now(__import__("datetime").timezone.utc))
+                        secs = int(delta.total_seconds())
+                        m, s = divmod(secs, 60); h, m = divmod(m, 60); d, h = divmod(h, 24)
+                        uptime = f"{d}d {h}h {m}m" if d else f"{h}h {m}m" if h else f"{m}m"
+                    except:
+                        uptime = "0m"
+                    # Fetch global bio placeholder if needed
+                    bio_text = ""
+                    if "{bio}" in raw:
+                        try:
+                            import time as _t
+                            now_ts = _t.time()
+                            if now_ts - cached_bio_at > 30 or cached_bio is None:
+                                from api.mongo import get_mongo as _gm
+                                try:
+                                    _m = _gm()
+                                    _g = await _m["bot_config"].find_one({"_id": "global_bio"})
+                                    cached_bio = (_g.get("bio") if _g else "") or ""
+                                    cached_bio_at = now_ts
+                                except:
+                                    cached_bio = cached_bio or ""
+                            bio_text = cached_bio or "ELLEN AUTH"
+                        except:
+                            bio_text = cached_bio or ""
+                    text = raw.replace("{usercount}", str(usercount)).replace("{users}", str(usercount)).replace("{servercount}", str(servercount)).replace("{servers}", str(servercount)).replace("{uptime}", uptime).replace("{guilds}", str(servercount)).replace("{bio}", bio_text[:80])
+                    # Parse activity type prefix: "Listening to X", "Watching X", "Playing X", "Competing in X"
+                    lower = text.lower()
+                    act = None
+                    name = text
+                    # Detect prefix
+                    if lower.startswith("listening to"):
+                        name = text[len("Listening to"):].strip(" :")
+                        act = discord.Activity(type=discord.ActivityType.listening, name=name)
+                    elif lower.startswith("listening"):
+                        name = text[len("Listening"):].strip(" :")
+                        act = discord.Activity(type=discord.ActivityType.listening, name=name)
+                    elif lower.startswith("watching"):
+                        name = text[len("Watching"):].strip(" :")
+                        act = discord.Activity(type=discord.ActivityType.watching, name=name)
+                    elif lower.startswith("playing"):
+                        name = text[len("Playing"):].strip(" :")
+                        act = discord.Game(name=name)
+                    elif lower.startswith("competing"):
+                        name = text[len("Competing"):].strip(" :in")
+                        act = discord.Activity(type=discord.ActivityType.competing, name=name)
+                    elif lower.startswith("streaming"):
+                        name = text[len("Streaming"):].strip(" :")
+                        # Streaming needs URL
+                        if stream_url and raw_status == "streaming":
+                            act = discord.Streaming(name=name or "ELLEN AUTH", url=stream_url)
+                        else:
+                            act = discord.Activity(type=discord.ActivityType.watching, name=name)
+                    else:
+                        # Default watching
+                        act = discord.Activity(type=discord.ActivityType.watching, name=text)
+                    # For streaming global status, use Streaming activity regardless of prefix if status is streaming
+                    if raw_status == "streaming" and stream_url:
+                        # Override to streaming if not already
+                        if not isinstance(act, discord.Streaming):
+                            act = discord.Streaming(name=name or text, url=stream_url)
+                    await self.change_presence(status=d_status, activity=act)
+                except Exception as e:
+                    warn(f"Status rotate error: {e}")
+                idx += 1
+                await asyncio.sleep(10)
+        # Start task
+        self._status_task = asyncio.create_task(_rotate())
 
     # --- Shard events (7th webhook, image style) ---
     async def on_shard_ready(self, shard_id):
@@ -134,7 +263,8 @@ class RaffBot(commands.AutoShardedBot):
                 title=f"{emojis.BRAND} {settings.auth_name} — {settings.project_name}",
                 description=f"Hey {message.author.mention}!\n\n"
                             f"{emojis.INFO} **How to use:**\n"
-                            f"`/register` → get your `client id` `secret` `version`\n"
+                            f"Website `https://yourdomain.com/signup` → create account\n"
+                            f"`/connect` → link Discord to website\n"
                             f"`/details` → see your credentials + apps\n"
                             f"`/app-create` → make application\n"
                             f"`/key-create` → make `RAFF-XXXX` keys\n"

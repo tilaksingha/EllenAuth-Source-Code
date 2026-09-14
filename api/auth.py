@@ -1,5 +1,5 @@
 """
-RAFF AUTH — Auth dependencies (rewritten, KeyAuth-style verification)
+RAFF AUTH — Auth dependencies (rewritten, EllenAuth-style verification)
 """
 import secrets
 from datetime import datetime, timezone, timedelta

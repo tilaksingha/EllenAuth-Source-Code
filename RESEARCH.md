@@ -1,17 +1,17 @@
-# RAFF AUTH — KeyAuth Research & Discord-Bot Adaptation
+# RAFF AUTH — EllenAuth Research & Discord-Bot Adaptation
 
-## Why KeyAuth?
-- Costs: KeyAuth charges per app/key, limits, vendor lock-in.
+## Why EllenAuth?
+- Costs: EllenAuth charges per app/key, limits, vendor lock-in.
 - Data: keys/users stored on third-party, no full DB access.
 - Control: no privileged access to source, cannot self-host confidential client lists.
 
-RAFF AUTH goal: **own KeyAuth** — same dev experience, self-hosted, Discord-managed, full DB/file ownership, zero fees.
+RAFF AUTH goal: **own EllenAuth** — same dev experience, self-hosted, Discord-managed, full DB/file ownership, zero fees.
 
-## KeyAuth Core Analysed
-Typical KeyAuth client (C#/C++/Python) does:
+## EllenAuth Core Analysed
+Typical EllenAuth client (C#/C++/Python) does:
 ```cpp
-KeyAuthApp api(name, ownerid, secret, version);
-api.init(); // POST https://keyauth.win/api/1.2/?type=init
+EllenAuthApp api(name, ownerid, secret, version);
+api.init(); // POST https://ellenauth.win/api/1.2/?type=init
 api.license("KEY-XXX", hwid); // type=license
 api.login(user, pass, hwid); // type=login (optional)
 api.register(user, pass, key, hwid); // type=register
@@ -37,7 +37,7 @@ Instead of website panel, Discord bot **RAFF AUTH** (ID 1545410426588897401) is 
 
 Optional `User` (username/pass linked to a key) and `Session` kept for completeness but not required by spec — Key-only flow is primary.
 
-## API Mapping (KeyAuth-inspired, REST-clean)
+## API Mapping (EllenAuth-inspired, REST-clean)
 Seller (Discord or HTTP with `X-Seller-Key`):
 - `POST /api/v1/seller/apps/create-with-owner?owner_id=` — bot calls this internally
 - `POST /api/v1/seller/keys/create` — `amount, level, duration_days`
@@ -46,7 +46,7 @@ Customer (SDKs, Web):
 - `POST /api/v1/{app_name}/init` — `{secret, version}` + header `X-Owner-Id` (optional, required if name collision)
 - `POST /api/v1/{app_name}/license` — `{key, hwid, version}` + `X-App-Secret` + `X-Owner-Id`
 
-Verification steps identical to KeyAuth: version → blacklist → key exists/banned/expired → HWID → session.
+Verification steps identical to EllenAuth: version → blacklist → key exists/banned/expired → HWID → session.
 
 ## Language & Target Matrix (Spec)
 | Lang | EXE | DLL | Localhost | Website |

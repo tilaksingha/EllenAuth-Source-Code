@@ -1,9 +1,12 @@
 """
 Project Raff — ELLEN AUTH — Clients Cog (webhook + console dual logging, public-safe)
+Enhanced /register: now follows website procedure with email/password + 4 security Qs + code + Continue/Cancel buttons
 """
 import discord
 from discord import app_commands
 from discord.ext import commands
+import secrets, string, re, hashlib
+from datetime import datetime, timezone
 from config import settings
 from api.helpers import (
     generate_ownerid, ensure_client, get_client_by_discord, get_client_by_ownerid,
@@ -14,34 +17,301 @@ from api.mongo import init_mongo
 from bot.embeds import brand_embed, success_embed, error_embed
 from common.webhook import log_client, log_owner
 from common.console import info, success as clog_success, warn
+from common.crypto import hash_password
+
+# Same questions as website
+SECURITY_QUESTIONS = [
+  "What was your first pet's name?",
+  "What city were you born in?",
+  "What is your mother's maiden name?",
+  "What was your childhood nickname?",
+  "What is your favorite book?",
+  "What street did you grow up on?",
+  "What is your favorite movie?",
+  "What was your first car?",
+  "What elementary school did you attend?",
+  "What is your favorite food?",
+  "Who was your childhood hero?",
+  "What is your favorite team?",
+]
+
+def _hash_answer(a: str) -> str:
+    return hashlib.sha256(a.strip().lower().encode()).hexdigest()
+
+def _gen_code() -> str:
+    return "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+
+# Pending registrations: discord_id -> data
+pending_registrations: dict[str, dict] = {}
+
+class EmailPasswordModal(discord.ui.Modal, title="Register — Step 1/3: Email & Password"):
+    email = discord.ui.TextInput(label="Email", placeholder="you@example.com", required=True, max_length=64, style=discord.TextStyle.short)
+    password = discord.ui.TextInput(label="Password (4-64 chars)", placeholder="Choose a secure password", required=True, min_length=4, max_length=64, style=discord.TextStyle.short)
+
+    def __init__(self, parent_view):
+        super().__init__()
+        self.parent_view = parent_view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        email = self.email.value.strip().lower()
+        pwd = self.password.value
+        # Validate
+        if not re.match(r"^[^@]+@[^@]+\.[^@]+$", email):
+            await interaction.response.send_message(embed=error_embed("Invalid email", "Please enter a valid email like you@example.com"), ephemeral=True)
+            return
+        if len(pwd) < 4 or len(pwd) > 64:
+            await interaction.response.send_message(embed=error_embed("Invalid password", "Password must be 4-64 characters"), ephemeral=True)
+            return
+        # Check if email already exists
+        from api.mongo import get_mongo
+        await init_mongo()
+        m = get_mongo()
+        if await m.clients.find_one({"email": email}):
+            await interaction.response.send_message(embed=error_embed("Email taken", f"`{email}` is already registered. Try a different email or use `/connect` to link."), ephemeral=True)
+            return
+        # Store pending
+        pending_registrations[str(interaction.user.id)] = {"email": email, "password": pwd, "questions": [], "answers": []}
+        # Now show question selection view
+        view = QuestionSelectView(interaction.user.id)
+        embed = brand_embed("Register — Step 2/3: Security Questions", "Choose **4 different** security questions. You’ll answer them next.\n\n*These are used for account recovery and for `/connect` security code verification.*")
+        # Defer and send followup with view
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+
+class QuestionSelect(discord.ui.Select):
+    def __init__(self, idx: int, parent_view):
+        self.idx = idx
+        self.parent_view_ref = parent_view
+        options = [discord.SelectOption(label=q, value=q) for q in SECURITY_QUESTIONS]
+        super().__init__(placeholder=f"Select question {idx+1}", min_values=1, max_values=1, options=options, row=idx)
+    async def callback(self, interaction: discord.Interaction):
+        self.parent_view_ref.selected[self.idx] = self.values[0]
+        await interaction.response.defer()
+        # Update the message to show current selections
+        # We don't need to edit here, just acknowledge
+
+class QuestionSelectView(discord.ui.View):
+    def __init__(self, user_id: int):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.selected = ["", "", "", ""]
+        for i in range(4):
+            self.add_item(QuestionSelect(i, self))
+        # Add Next button
+        self.next_btn = discord.ui.Button(label="Next: Answer Questions", style=discord.ButtonStyle.primary, emoji="➡️", row=4)
+        self.next_btn.callback = self.next_callback
+        self.add_item(self.next_btn)
+        self.cancel_btn = discord.ui.Button(label="Cancel", style=discord.ButtonStyle.secondary, emoji="❌", row=4)
+        self.cancel_btn.callback = self.cancel_callback
+        self.add_item(self.cancel_btn)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if str(interaction.user.id) != str(self.user_id):
+            await interaction.response.send_message(embed=error_embed("Not yours", "This form is not for you."), ephemeral=True)
+            return False
+        return True
+
+    async def next_callback(self, interaction: discord.Interaction):
+        # Validate 4 selected and unique
+        if any(not s for s in self.selected):
+            await interaction.response.send_message(embed=error_embed("Incomplete", "Please select all 4 questions."), ephemeral=True)
+            return
+        if len(set(self.selected)) != 4:
+            await interaction.response.send_message(embed=error_embed("Duplicate", "Each question must be unique. Please choose 4 different questions."), ephemeral=True)
+            return
+        # Store questions
+        pending = pending_registrations.get(str(self.user_id))
+        if not pending:
+            await interaction.response.send_message(embed=error_embed("Expired", "Session expired. Please run `/register` again."), ephemeral=True)
+            return
+        pending["questions"] = self.selected.copy()
+        # Now show answers modal
+        modal = AnswersModal(self.selected, self.user_id)
+        await interaction.response.send_modal(modal)
+
+    async def cancel_callback(self, interaction: discord.Interaction):
+        pending_registrations.pop(str(self.user_id), None)
+        await interaction.response.send_message(embed=brand_embed("Cancelled", "Registration cancelled. Run `/register` to start again."), ephemeral=True)
+        self.stop()
+
+class AnswersModal(discord.ui.Modal, title="Register — Step 2/3: Answers"):
+    def __init__(self, questions, user_id):
+        super().__init__()
+        self.questions = questions
+        self.user_id = user_id
+        # Create 4 text inputs for answers
+        for i, q in enumerate(questions):
+            # Truncate label to 45 chars for Discord limit
+            label = f"Q{i+1}: {q[:38]}" if len(q) > 38 else f"Q{i+1}: {q}"
+            # Discord label max 45, we ensure
+            inp = discord.ui.TextInput(label=label, placeholder=f"Answer {i+1}", required=True, max_length=64, style=discord.TextStyle.short)
+            # Need to set custom_id to retrieve? But we can just add as attribute
+            setattr(self, f"ans{i}", inp)
+            self.add_item(inp)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        answers = []
+        for i in range(4):
+            val = getattr(self, f"ans{i}").value.strip()
+            if not val:
+                await interaction.response.send_message(embed=error_embed("Invalid answer", f"Answer {i+1} cannot be empty."), ephemeral=True)
+                return
+            answers.append(val)
+        pending = pending_registrations.get(str(self.user_id))
+        if not pending:
+            await interaction.response.send_message(embed=error_embed("Expired", "Session expired. Run `/register` again."), ephemeral=True)
+            return
+        pending["answers"] = answers
+        # Generate security code
+        code = _gen_code()
+        pending["security_code"] = code
+        # Show code with Continue/Cancel buttons
+        view = CodeConfirmView(self.user_id, pending)
+        embed = brand_embed("Register — Step 3/3: Security Code", f"**Your security code (for `/connect` on website):**\n\n```{code}```\n\n**Copy it now!** You will need: `/connect your_email your_password {code}` in Discord to link, or for recovery.\n\nClick **Continue** to create your account, or **Cancel** to discard.")
+        embed.add_field(name="Email", value=f"`{pending['email']}`", inline=True)
+        embed.add_field(name="Questions", value="\n".join([f"{i+1}. {q[:40]}" for i, q in enumerate(self.questions)]), inline=False)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+
+class CodeConfirmView(discord.ui.View):
+    def __init__(self, user_id: int, pending_data: dict):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.pending_data = pending_data
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if str(interaction.user.id) != str(self.user_id):
+            await interaction.response.send_message(embed=error_embed("Not yours", "This confirmation is not for you."), ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Continue — Create Account", style=discord.ButtonStyle.success, emoji="✅")
+    async def cont(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        pending = pending_registrations.get(str(self.user_id))
+        if not pending:
+            await interaction.followup.send(embed=error_embed("Expired", "Session expired."), ephemeral=True)
+            return
+        # Validate again email not taken (race)
+        from api.mongo import get_mongo
+        from api.helpers import generate_ownerid, generate_secret
+        await init_mongo()
+        m = get_mongo()
+        email = pending["email"]
+        if await m.clients.find_one({"email": email}):
+            await interaction.followup.send(embed=error_embed("Email taken", f"`{email}` was just taken. Try another email."), ephemeral=True)
+            pending_registrations.pop(str(self.user_id), None)
+            return
+        if await m.clients.find_one({"discord_id": str(self.user_id)}):
+            await interaction.followup.send(embed=error_embed("Already linked", "Your Discord is already registered. Use `/details`."), ephemeral=True)
+            pending_registrations.pop(str(self.user_id), None)
+            return
+        # Generate ownerid/secret
+        ownerid = generate_ownerid()
+        for _ in range(5):
+            if not await m.clients.find_one({"ownerid": ownerid}):
+                break
+            ownerid = generate_ownerid()
+        secret = generate_secret(64)
+        # Hash
+        sec_hash = hash_password(pending["security_code"])
+        pwd_hash = hash_password(pending["password"])
+        qas = []
+        for q, a in zip(pending["questions"], pending["answers"]):
+            qas.append({"q": q, "a_hash": _hash_answer(a)})
+        doc = {
+            "email": email,
+            "ownerid": ownerid,
+            "secret": secret,
+            "version": "1.0",
+            "premium": is_owner_discord(str(self.user_id)),
+            "limits": {"max_apps": 9999 if is_owner_discord(str(self.user_id)) else 1, "max_keys_per_app": 99999 if is_owner_discord(str(self.user_id)) else 50, "features": {"vars": True}},
+            "password_hash": pwd_hash,
+            "security_questions": qas,
+            "security_code_hash": sec_hash,
+            "security_code_plain": pending["security_code"],  # for initial display only, but we hash also; keep plain for this embed only, not needed later
+            "discord_id": str(self.user_id),
+            "created_at": datetime.now(timezone.utc),
+            "via": "discord_register",
+            "linked_at": datetime.now(timezone.utc),
+        }
+        # Generate web token for immediate login on website
+        import secrets as sec_lib
+        web_token = sec_lib.token_urlsafe(32)
+        from datetime import timedelta
+        doc["web_token"] = web_token
+        doc["web_token_exp"] = datetime.now(timezone.utc) + timedelta(days=7)
+        try:
+            await m.clients.insert_one(doc)
+        except Exception as e:
+            err = str(e).lower()
+            if "duplicate" in err and "email" in err:
+                await interaction.followup.send(embed=error_embed("Duplicate", "Email already registered (race)."), ephemeral=True)
+                return
+            await interaction.followup.send(embed=error_embed("DB Error", str(e)[:120]), ephemeral=True)
+            return
+        # Ensure default sub
+        from api.helpers import ensure_default_subscription
+        try: await ensure_default_subscription(ownerid)
+        except: pass
+        # Success embed (similar to old register but with email + code)
+        e = success_embed("Registered — Welcome to ELLEN AUTH ✓", f"**{email}** linked to <@{self.user_id}>")
+        e.add_field(name="Email", value=f"`{email}`", inline=False)
+        e.add_field(name="OwnerID (10 chars) — FULL", value=f"```{ownerid}```", inline=False)
+        e.add_field(name="Secret (64) — FULL", value=f"```{secret}```", inline=False)
+        e.add_field(name="Version", value=f"`1.0`", inline=True)
+        e.add_field(name="Security Code — KEEP SAFE", value=f"```{pending['security_code']}```\nUse `/connect {email} {pending['password'][:2]}** {pending['security_code']}` or on website", inline=False)
+        e.add_field(name="Security Questions (hashed)", value="\n".join([f"{i+1}. {q[:40]}" for i, q in enumerate(pending["questions"])]), inline=False)
+        e.add_field(name="SDK Example", value=f"```cs\nnew EllenAuth(myAppName, \"{ownerid}\", \"{secret}\", \"1.0\")\n```", inline=False)
+        e.add_field(name="Next", value="`/details` → credentials • `/app-create` → app • Website: https:// …/dashboard", inline=False)
+        await interaction.followup.send(embed=e, ephemeral=True)
+        clog_success(f"Discord register {email} -> {ownerid} discord {self.user_id}")
+        try: await log_client("Register (Discord Form)", str(self.user_id), f"email {email} ownerid {ownerid}")
+        except: pass
+        # Cleanup pending
+        pending_registrations.pop(str(self.user_id), None)
+        # Disable view
+        for c in self.children: c.disabled = True
+        try: await interaction.message.edit(view=self)
+        except: pass
+        self.stop()
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, emoji="❌")
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        pending_registrations.pop(str(self.user_id), None)
+        await interaction.response.send_message(embed=brand_embed("Cancelled", "Registration discarded. Run `/register` to start again."), ephemeral=True)
+        for c in self.children: c.disabled = True
+        try: await interaction.message.edit(view=self)
+        except: pass
+        self.stop()
+
 
 class ClientsCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    @app_commands.command(name="register", description="Register as client — get your static ownerid (10 chars) for SDK")
+    # --- /register disabled — redirect to website signup + /connect ---
+    # Old register flow (Email/Password/4Qs/Code) is now disabled.
+    # Kept commented for reference; the active command below redirects.
+    # @app_commands.command(name="register", description="Register — website-style with email, password, 4 security questions & code")
+    # async def register(self, interaction: discord.Interaction):
+    #     ... (old registration flow removed) ...
+
+    @app_commands.command(name="register", description="Disabled — please sign up via website and use /connect")
     async def register(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-        await init_mongo()
-        discord_id = str(interaction.user.id)
-        existing = await get_client_by_discord(discord_id)
-        if existing:
-            e = brand_embed("Already Registered", f"You already have ownerid `{existing['ownerid']}`")
-            e.add_field(name="ownerid (static for SDK)", value=f"```{existing['ownerid']}```", inline=False)
-            e.add_field(name="premium", value=str(existing.get("premium", False)), inline=True)
-            await interaction.followup.send(embed=e, ephemeral=True)
-            info(f"[CLIENT] register already {discord_id} ownerid {existing['ownerid']}")
-            await log_client("Register (already)", discord_id, f"ownerid `{existing['ownerid']}` premium `{existing.get('premium')}`")
-            return
-        client = await ensure_client(discord_id)
-        e = success_embed("Registered — FULL CREDENTIALS (copy for SDK)", f"Welcome to **{settings.auth_name}**!")
-        e.add_field(name="ownerid (10 chars) — FULL", value=f"```{client['ownerid']}```", inline=False)
-        e.add_field(name="secret (64) — FULL", value=f"```{client['secret']}```", inline=False)
-        e.add_field(name="version", value=f"`{client['version']}`", inline=True)
-        e.add_field(name="Use in SDK", value=f"```cs\nnew EllenAuth(myAppName, \"{client['ownerid']}\", \"{client['secret']}\", \"{client['version']}\")\n```", inline=False)
-        e.add_field(name="Next", value="`/details` → full app overview • `/app-create` → make app • then `/key-create`", inline=False)
-        await interaction.followup.send(embed=e, ephemeral=True)
-        clog_success(f"Client registered {discord_id} -> {client['ownerid']}")
-        await log_client("Register", discord_id, f"ownerid `{client['ownerid']}`")
+        # Disabled: instruct to use website signup
+        e = brand_embed("Registration Disabled", "Please sign up via website at **https://yourdomain.com/signup** and then use **/connect** to link your Discord.")
+        e.add_field(name="How to get started", value="1) Go to `https://yourdomain.com/signup`\n2) Create account (email + password + 4 security questions + security code)\n3) Come back to Discord and run `/connect email password security_code`\n4) Then use `/details`, `/app-create`, etc.", inline=False)
+        e.add_field(name="Already have an account?", value="Use `/connect your_email your_password your_security_code` to link.", inline=False)
+        e.set_footer(text="ELLEN AUTH • Website signup required • Discord management via /connect, /disconnect")
+        try:
+            await interaction.response.send_message(embed=e, ephemeral=True)
+        except Exception:
+            try: await interaction.followup.send(embed=e, ephemeral=True)
+            except: pass
+        try:
+            info(f"[CLIENT] register attempt (redirect) by {interaction.user.id}")
+            await log_client("Register (redirect)", str(interaction.user.id), "redirect to website https://yourdomain.com/signup")
+        except: pass
+
+
 
     @app_commands.command(name="my-ownerid", description="Show your static ownerid")
     async def my_ownerid(self, interaction: discord.Interaction):
@@ -226,8 +496,8 @@ class ClientsCog(commands.Cog):
         if not is_owner_discord(str(interaction.user.id)):
             await interaction.followup.send(embed=error_embed("Owner only", ""), ephemeral=True)
             return
-        if not (1 <= max_apps <= 9999 and 1 <= max_keys <= 999999):
-            await interaction.followup.send(embed=error_embed("Invalid", "1-9999, 1-999999"), ephemeral=True)
+        if not (1 <= max_apps <= 9999 and 1 <= max_keys <= 99999):
+            await interaction.followup.send(embed=error_embed("Invalid", "1-9999, 1-9999"), ephemeral=True)
             return
         await init_mongo()
         c = await get_client_by_discord(user) or await get_client_by_ownerid(user)

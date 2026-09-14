@@ -1,16 +1,16 @@
 """
 RAFF AUTH — DB Helpers (Mongo 7 primary, SQLite fallback)
 All data management via Mongo when MONGODB_URI is set; else fallback to SQLAlchemy SQLite for local offline dev.
-Collections/tables mirror KeyAuth concepts + owner->client hierarchy.
+Collections/tables mirror EllenAuth concepts + owner->client hierarchy.
 """
 import uuid, secrets, string, re
 from datetime import datetime, timezone, timedelta
 from config import settings, DEFAULT_MAX_APPS, DEFAULT_MAX_KEYS_PER_APP
 # Lazy import to avoid circular at top; get_mongo imported inside functions where needed
 
-# ---------- OwnerID generation (KeyAuth: 10 chars) ----------
+# ---------- OwnerID generation (EllenAuth: 10 chars) ----------
 def generate_ownerid() -> str:
-    # KeyAuth checks ownerid.Length == 10, secret.Length == 64
+    # EllenAuth checks ownerid.Length == 10, secret.Length == 64
     alphabet = string.ascii_letters + string.digits  # allow both, but typical is hex/alpha
     # Use 10 char uppercase letters + digits for readability
     return "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(10))
@@ -45,12 +45,13 @@ async def mongo_count(col: str, filt: dict):
     from api.mongo import get_mongo
     return await get_mongo()[col].count_documents(filt)
 
-async def mongo_find(col: str, filt: dict, limit=0, sort=None):
+async def mongo_find(col: str, filt: dict, limit=0, skip=0, sort=None):
     from api.mongo import get_mongo
     cur = get_mongo()[col].find(filt)
     if sort: cur = cur.sort(sort)
+    if skip: cur = cur.skip(skip)
     if limit: cur = cur.limit(limit)
-    return await cur.to_list(length=limit or 100)
+    return await cur.to_list(length=limit or 1000)
 
 async def mongo_update_one(col: str, filt: dict, update: dict):
     from api.mongo import get_mongo
@@ -121,7 +122,33 @@ async def create_client(discord_id: str, ownerid: str | None = None, premium: bo
         "keys_created": 0,
     }
     if settings.is_mongo:
-        await mongo_insert_one("clients", doc)
+        try:
+            await mongo_insert_one("clients", doc)
+        except Exception as e:
+            err = str(e).lower()
+            if "duplicate" in err or "e11000" in err:
+                if "discord_id" in err:
+                    # Already registered (race), return existing
+                    existing = await get_client_by_discord(discord_id)
+                    if existing:
+                        return existing
+                if "ownerid" in err:
+                    # Retry with new ownerid once
+                    for _ in range(3):
+                        new_oid = generate_ownerid()
+                        if not await get_client_by_ownerid(new_oid):
+                            doc["ownerid"] = new_oid
+                            try:
+                                await mongo_insert_one("clients", doc)
+                                break
+                            except Exception:
+                                continue
+                    else:
+                        raise RuntimeError(f"Failed to create client after ownerid collision: {e}")
+                else:
+                    raise
+            else:
+                raise
         # Ensure default subscription for new client
         try:
             await ensure_default_subscription(ownerid)
@@ -155,6 +182,78 @@ async def set_client_premium(discord_id: str, premium: bool) -> bool:
         res = await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": {"premium": premium, "limits.max_apps": 9999 if premium else DEFAULT_MAX_APPS, "limits.max_keys_per_app": 999999 if premium else DEFAULT_MAX_KEYS_PER_APP}})
         return res.modified_count > 0
     return False
+
+# ---------- Admin helpers ----------
+async def get_client_admin(ownerid_or_discord: str) -> bool:
+    """Return is_admin status for client identified by discord_id or ownerid or email."""
+    if settings.is_mongo:
+        c = await mongo_find_one("clients", {"discord_id": str(ownerid_or_discord)})
+        if not c:
+            c = await mongo_find_one("clients", {"ownerid": str(ownerid_or_discord)})
+        if not c and "@" in str(ownerid_or_discord):
+            c = await mongo_find_one("clients", {"email": str(ownerid_or_discord).lower()})
+        if not c:
+            return False
+        return bool(c.get("is_admin") or c.get("admin") or False)
+    return False
+
+async def is_client_admin_doc(client: dict) -> bool:
+    """Check if a client dict has admin flag."""
+    if not client:
+        return False
+    return bool(client.get("is_admin") or client.get("admin") or False)
+
+async def is_admin_by_discord(discord_id: str) -> bool:
+    if is_owner_discord(discord_id):
+        return True
+    return await get_client_admin(str(discord_id))
+
+async def is_admin_by_ownerid(ownerid: str) -> bool:
+    # owner check via linked discord
+    c = await get_client_by_ownerid(ownerid)
+    if not c:
+        return False
+    if c.get("discord_id") and is_owner_discord(c.get("discord_id")):
+        return True
+    return bool(c.get("is_admin") or c.get("admin") or False)
+
+async def set_client_admin(ownerid_or_discord: str, is_admin: bool) -> tuple[bool, str]:
+    """Set is_admin for a client; accepts discord_id or ownerid. Returns (ok, msg)."""
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        m = get_mongo()
+        ident = str(ownerid_or_discord).strip()
+        filt = None
+        client = await m.clients.find_one({"discord_id": ident})
+        if client:
+            filt = {"discord_id": ident}
+        else:
+            client = await m.clients.find_one({"ownerid": ident})
+            if client:
+                filt = {"ownerid": ident}
+            else:
+                # try email lower
+                if "@" in ident:
+                    client = await m.clients.find_one({"email": ident.lower()})
+                    if client:
+                        filt = {"email": ident.lower()}
+        if not filt or not client:
+            return False, f"Client not found for `{ident}` (try ownerid, discord_id, or email)"
+        # prevent removing owner admin? allow but warn
+        res = await m.clients.update_one(filt, {"$set": {"is_admin": bool(is_admin), "admin": bool(is_admin)}})
+        if res.modified_count > 0 or res.matched_count > 0:
+            # ensure at least set even if same value (modified_count may be 0)
+            if res.modified_count == 0:
+                # still ensure field exists
+                await m.clients.update_one(filt, {"$set": {"is_admin": bool(is_admin), "admin": bool(is_admin)}})
+            return True, f"is_admin -> {bool(is_admin)} for {client.get('email','?')} ownerid {client.get('ownerid')}"
+        return False, "Update failed"
+    return False, "Mongo required"
+
+async def list_admin_clients(limit: int = 100) -> list[dict]:
+    if settings.is_mongo:
+        return await mongo_find("clients", {}, limit=limit, sort=[("created_at", -1)])
+    return []
 
 async def set_client_limits(discord_id: str, max_apps: int | None = None, max_keys: int | None = None) -> bool:
     if settings.is_mongo:
@@ -242,8 +341,8 @@ async def ensure_default_subscription(ownerid: str) -> dict | None:
 async def create_subscription(ownerid: str, name: str, level: int, created_by: str | None = None) -> dict:
     if not name or len(name) < 1 or len(name) > 64:
         raise ValueError("subscription name 1-64 chars")
-    if not 1 <= level <= 10:
-        raise ValueError("level 1-10")
+    if not 1 <= level <= 9999:
+        raise ValueError("level 1-9999")
     name = name.strip()
     # ensure owner exists? allow any
     if settings.is_mongo:
@@ -279,15 +378,27 @@ async def get_subscription(ownerid: str, name: str) -> dict | None:
             if not s: return None
             return {"id": s.id, "_id": s.id, "ownerid": ownerid, "name": s.name, "level": s.level, "created_at": s.created_at}
 
-async def list_subscriptions(ownerid: str) -> list[dict]:
+async def list_subscriptions(ownerid: str, skip: int = 0, limit: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
+    # Pagination support: page/pageSize or skip/limit, default no limit (backward compat)
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    skip = max(0, int(skip) if skip else 0)
+    limit = int(limit) if limit else 0
     if settings.is_mongo:
-        return await mongo_find("subscriptions", {"ownerid": ownerid})
+        return await mongo_find("subscriptions", {"ownerid": ownerid}, limit=limit, skip=skip, sort=[("created_at", -1)] if limit or skip else None)
     else:
         from api.database import AsyncSessionLocal
         from sqlalchemy import select
         from api.models import Subscription
         async with AsyncSessionLocal() as db:
-            res = await db.execute(select(Subscription).where(Subscription.owner_id == ownerid))
+            q = select(Subscription).where(Subscription.owner_id == ownerid).order_by(Subscription.created_at.desc())
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
+            res = await db.execute(q)
             return [{"id": s.id, "_id": s.id, "ownerid": ownerid, "name": s.name, "level": s.level, "created_at": s.created_at} for s in res.scalars().all()]
 
 async def delete_subscription(ownerid: str, name: str) -> bool:
@@ -345,15 +456,26 @@ async def get_app_by_name_global(name: str) -> list[dict]:
             res = await db.execute(select(Application).where(Application.name == name))
             return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id, "_id": a.id, "created_at": a.created_at} for a in res.scalars().all()]
 
-async def list_apps_by_ownerid(ownerid: str) -> list[dict]:
+async def list_apps_by_ownerid(ownerid: str, skip: int = 0, limit: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    skip = max(0, int(skip) if skip else 0)
+    limit = int(limit) if limit else 0
     if settings.is_mongo:
-        return await mongo_find("applications", {"ownerid": ownerid})
+        return await mongo_find("applications", {"ownerid": ownerid}, limit=limit, skip=skip, sort=[("created_at", -1)] if limit or skip else None)
     else:
         from api.database import AsyncSessionLocal
         from sqlalchemy import select
         from api.models import Application
         async with AsyncSessionLocal() as db:
-            res = await db.execute(select(Application).where(Application.owner_id == ownerid))
+            q = select(Application).where(Application.owner_id == ownerid).order_by(Application.created_at.desc())
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
+            res = await db.execute(q)
             return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id, "_id": a.id} for a in res.scalars().all()]
 
 async def list_apps_by_discord(discord_id: str) -> list[dict]:
@@ -516,11 +638,23 @@ async def get_license_for_app(key: str, app_name: str, ownerid: str) -> dict | N
             if not lic: return None
             return {"id": lic.id, "key": lic.key, "app_id": lic.app_id, "level": lic.level, "expires_at": lic.expires_at, "hwid": lic.hwid, "status": lic.status, "uses": lic.uses, "app_name": app_name, "ownerid": ownerid}
 
-async def list_licenses(app_name: str, ownerid: str, status: str | None = None, limit: int = 50) -> list[dict]:
+async def list_licenses(app_name: str, ownerid: str, status: str | None = None, limit: int | None = None, skip: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
+    # Pagination: page/pageSize overrides skip/limit, default limit 50 for backward compat when no pagination provided
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    else:
+        if limit is None:
+            limit = 50
+        skip = max(0, int(skip) if skip else 0)
+        limit = int(limit) if limit else 0
     if settings.is_mongo:
         filt = {"app_name": app_name, "ownerid": ownerid}
         if status: filt["status"] = status
-        return await mongo_find("licenses", filt, limit=limit, sort=[("created_at", -1)])
+        return await mongo_find("licenses", filt, limit=limit, skip=skip, sort=[("created_at", -1)])
     else:
         from api.database import AsyncSessionLocal
         from sqlalchemy import select
@@ -531,7 +665,9 @@ async def list_licenses(app_name: str, ownerid: str, status: str | None = None, 
             if not app: return []
             q = select(License).where(License.app_id == app.id)
             if status: q = q.where(License.status == status)
-            q = q.order_by(License.created_at.desc()).limit(limit)
+            q = q.order_by(License.created_at.desc())
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
             res = await db.execute(q)
             return [{"key": l.key, "status": l.status, "level": l.level, "expires_at": l.expires_at, "hwid": l.hwid, "uses": l.uses, "created_at": l.created_at, "id": l.id} for l in res.scalars().all()]
 
@@ -663,9 +799,20 @@ async def get_user(app_name: str, ownerid: str, username: str) -> dict | None:
             if not u: return None
             return {"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "subscription_id": u.subscription_id, "level": u.level, "hwid": u.hwid, "banned": u.banned, "created_at": u.created_at, "last_login": u.last_login}
 
-async def list_users(app_name: str, ownerid: str, limit: int = 50) -> list[dict]:
+async def list_users(app_name: str, ownerid: str, limit: int | None = None, skip: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    else:
+        if limit is None:
+            limit = 50
+        skip = max(0, int(skip) if skip else 0)
+        limit = int(limit) if limit else 0
     if settings.is_mongo:
-        return await mongo_find("users", {"app_name": app_name, "ownerid": ownerid}, limit=limit, sort=[("created_at", -1)])
+        return await mongo_find("users", {"app_name": app_name, "ownerid": ownerid}, limit=limit, skip=skip, sort=[("created_at", -1)])
     else:
         from api.database import AsyncSessionLocal
         from sqlalchemy import select
@@ -674,7 +821,10 @@ async def list_users(app_name: str, ownerid: str, limit: int = 50) -> list[dict]
             a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
             app = a_res.scalar_one_or_none()
             if not app: return []
-            res = await db.execute(select(User).where(User.app_id == app.id).order_by(User.created_at.desc()).limit(limit))
+            q = select(User).where(User.app_id == app.id).order_by(User.created_at.desc())
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
+            res = await db.execute(q)
             return [{"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "level": u.level, "hwid": u.hwid, "banned": u.banned, "created_at": u.created_at} for u in res.scalars().all()]
 
 
@@ -777,7 +927,10 @@ async def can_create_app(discord_id: str) -> tuple[bool, str]:
     max_apps = client.get("limits", {}).get("max_apps", DEFAULT_MAX_APPS)
     if max_apps == 9999 or max_apps is None:
         return True, ""
-    count = len(await list_apps_by_ownerid(client["ownerid"]))
+    if settings.is_mongo:
+        count = await mongo_count("applications", {"ownerid": client["ownerid"]})
+    else:
+        count = len(await list_apps_by_ownerid(client["ownerid"]))
     if count >= max_apps:
         return False, f"Limit reached: {max_apps} app(s). Upgrade to premium via owner."
     return True, ""
@@ -878,9 +1031,17 @@ async def get_variable(app_name: str, ownerid: str, var_id: str):
             if not var: return None
             return {"var_id": var.var_id, "value": var.value, "authed": var.authed}
 
-async def list_variables(app_name: str, ownerid: str):
+async def list_variables(app_name: str, ownerid: str, skip: int = 0, limit: int = 0, page: int | None = None, pageSize: int | None = None):
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    skip = max(0, int(skip) if skip else 0)
+    limit = int(limit) if limit else 0
     if settings.is_mongo:
-        return await mongo_find("variables", {"app_name": app_name, "ownerid": ownerid})
+        return await mongo_find("variables", {"app_name": app_name, "ownerid": ownerid}, limit=limit, skip=skip, sort=[("created_at", -1)] if limit or skip else None)
     else:
         from api.database import AsyncSessionLocal
         from sqlalchemy import select
@@ -889,8 +1050,66 @@ async def list_variables(app_name: str, ownerid: str):
             a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
             app = a_res.scalar_one_or_none()
             if not app: return []
-            res = await db.execute(select(AppVariable).where(AppVariable.app_id == app.id))
+            q = select(AppVariable).where(AppVariable.app_id == app.id)
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
+            res = await db.execute(q)
             return [{"var_id": v.var_id, "value": v.value, "authed": v.authed} for v in res.scalars().all()]
+
+# ---------- Blacklist helpers with pagination ----------
+async def list_blacklists(app_name: str, ownerid: str, skip: int = 0, limit: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    skip = max(0, int(skip) if skip else 0)
+    limit = int(limit) if limit else 0
+    if settings.is_mongo:
+        return await mongo_find("blacklists", {"app_name": app_name, "ownerid": ownerid}, limit=limit, skip=skip, sort=[("created_at", -1)])
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Blacklist, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return []
+            from sqlalchemy import select as sel
+            q = sel(Blacklist).where(Blacklist.app_id == app.id).order_by(Blacklist.created_at.desc())
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
+            res = await db.execute(q)
+            return [{"hwid": b.hwid, "ip": b.ip, "reason": b.reason, "created_at": b.created_at} for b in res.scalars().all()]
+
+async def list_sessions_paginated(app_name: str, ownerid: str, skip: int = 0, limit: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
+    if page is not None:
+        page = max(1, int(page))
+        pageSize = int(pageSize) if pageSize else 15
+        pageSize = max(1, min(100, pageSize))
+        skip = (page - 1) * pageSize
+        limit = pageSize
+    skip = max(0, int(skip) if skip else 0)
+    limit = int(limit) if limit else 0
+    # default limit 30 for backward compat when no pagination
+    if page is None and limit == 0:
+        limit = 30
+    if settings.is_mongo:
+        return await mongo_find("sessions", {"app_name": app_name, "ownerid": ownerid}, limit=limit, skip=skip, sort=[("created_at", -1)])
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Session, Application
+        async with AsyncSessionLocal() as db:
+            a_res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = a_res.scalar_one_or_none()
+            if not app: return []
+            q = select(Session).where(Session.app_id == app.id).order_by(Session.created_at.desc())
+            if skip: q = q.offset(skip)
+            if limit: q = q.limit(limit)
+            res = await db.execute(q)
+            return [{"token": s.token[:16]+"...", "hwid": s.hwid, "ip": s.ip, "created_at": s.created_at, "validated": s.validated} for s in res.scalars().all()]
 
 # ---------- Blacklist ----------
 async def is_blacklisted_mongo(app_name: str, ownerid: str, hwid: str | None, ip: str | None) -> bool:

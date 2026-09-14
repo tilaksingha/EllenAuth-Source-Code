@@ -26,3 +26,10 @@ build/
 *.log
 alembic/versions/*.py
 !alembic/versions/.gitkeep
+# EllenAuth — production artifacts, not source
+.next/
+Website_Source/.next/
+Website_Source/node_modules/
+Website_Source/.vercel/
+AUTH.zip
+*.zip
