@@ -1,12 +1,14 @@
 """
-Project Raff — ELLEN AUTH — Bot Appearance Cog
-/botappearance [name][avatar][avatar_url][banner][banner_url][bio] — per-guild appearance
-- All fields optional, but at least one required (else show help + current)
-- Restricted to premium auth users + auth owners
-- Avatar/banner support both attachments and CDN links
-Per-guild: nick + guild avatar via guild.me.edit
-Global: banner + username + bio (bio stored per-guild + global, shown via presence & embed)
-Bio note: Discord has no API to set bot "About Me" via token - we store bio in DB and apply as temporary presence (Playing <bio>) for immediate feedback.
+Project Raff — ELLEN AUTH — Bot Appearance Cog (PER-SERVER ONLY)
+ /botappearance [name][avatar][avatar_url][banner][banner_url][bio]
+ - All fields optional, but at least one required (else show help + current)
+ - Restricted to premium auth users + auth owners
+ - Avatar/banner/bio/name are ALL per-guild via guild.me.edit (Discord 2.7 Member.edit)
+   This uses the bot's GUILD MEMBER profile — the bot's GLOBAL user profile
+   (username/avatar/banner/bio outside guilds) is NEVER touched.
+   Example: changing avatar in Guild A leaves avatar in Guild B and global bot profile unchanged.
+ - Storage: per-guild Mongo guild_settings {guild_id, bio, last_name,...} for audit/display only;
+   actual appearance lives as guild member overrides via Discord's edit_my_member endpoint.
 """
 import discord
 from discord import app_commands
@@ -51,14 +53,14 @@ class BotAppearanceCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="botappearance", description="Change bot's per-server appearance (premium+owner) — name/avatar/banner/bio")
+    @app_commands.command(name="botappearance", description="Change bot's PER-SERVER appearance (premium+owner) — per-guild only, global untouched")
     @app_commands.describe(
-        name="New nickname in this server (or global username if no guild)",
-        avatar="Avatar image file (PNG/JPG, <8MB) — per-server guild avatar",
-        avatar_url="Avatar CDN URL (alternative to file)",
-        banner="Banner image file (PNG/JPG, <8MB) — global banner",
-        banner_url="Banner CDN URL (alternative to file)",
-        bio="Bot bio / about me (stored per-guild, max 300 chars; use 'clear' to reset)"
+        name="New nickname in THIS server only (per-guild nick)",
+        avatar="Avatar image file (PNG/JPG/WEBP, <8MB) — per-guild avatar for THIS server",
+        avatar_url="Avatar CDN URL — per-guild avatar for THIS server",
+        banner="Banner image file (PNG/JPG/WEBP, <8MB) — per-guild banner for THIS server",
+        banner_url="Banner CDN URL — per-guild banner for THIS server",
+        bio="Bot bio / about me for THIS server only (per-guild, max 190 chars; use 'clear' to reset)"
     )
     async def botappearance(
         self,
@@ -70,49 +72,65 @@ class BotAppearanceCog(commands.Cog):
         banner_url: str | None = None,
         bio: str | None = None
     ):
-        # Resolve if any field provided (None means not provided; "" or "   " treated as not provided except bio clear intent)
-        # For avatar/banner Attachment, None = not provided, else provided.
-        # For strings, None = not provided, "" = considered provided only if user explicitly passed empty to clear bio (Discord won't send "" though)
         has_name = name is not None and name.strip() != ""
         has_avatar = avatar is not None
         has_avatar_url = avatar_url is not None and avatar_url.strip() != ""
         has_banner = banner is not None
         has_banner_url = banner_url is not None and banner_url.strip() != ""
-        has_bio = bio is not None  # including empty/clear intent
+        has_bio = bio is not None
         has_any = any([has_name, has_avatar, has_avatar_url, has_banner, has_banner_url, has_bio])
 
         guild = interaction.guild
         if guild is None:
-            await interaction.response.send_message(embed=error_embed("Guild only", "Use this command **in a server** (not DM) to change per-server appearance. The bot's nickname/avatar are per-server; banner/bio are global."), ephemeral=True)
+            await interaction.response.send_message(embed=error_embed("Guild only — per-server", "Use this command **in a server** (not DM). This command only edits the bot's **per-server member profile** for that server. Global bot profile is never touched."), ephemeral=True)
             return
 
-        # If no fields provided, show current appearance + help
+        # If no fields provided, show current per-server appearance + help
         if not has_any:
             await init_mongo()
-            # Try fetch current settings
             current_bio = None
             current_nick = guild.me.nick if guild.me else None
+            per_guild_avatar = None
+            per_guild_banner = None
             try:
                 from api.mongo import get_mongo
                 m = get_mongo()
                 doc = await m["guild_settings"].find_one({"guild_id": str(guild.id)})
                 if doc:
                     current_bio = doc.get("bio")
-                # also check global
-                gdoc = await m["bot_config"].find_one({"_id": "global_bio"})
-                if not current_bio and gdoc:
-                    current_bio = gdoc.get("bio")
             except:
                 pass
-            e = brand_embed("Bot Appearance — Current", f"**Server:** `{guild.name}` (`{guild.id}`)\n**Bot nick:** `{current_nick or self.bot.user.name}`\n**Bot:** {self.bot.user.mention}")
+            # Try to read live per-guild member overrides (discord.py 2.7)
+            try:
+                # guild.me is Member with per-guild avatar/banner/bio if set
+                # display_avatar gives per-guild if set, else global
+                per_guild_avatar = getattr(guild.me, "guild_avatar", None)  # discord.py 2.7 uses guild_avatar
+                if per_guild_avatar is None:
+                    # fallback check avatar vs display_avatar difference
+                    per_guild_avatar = guild.me.display_avatar.url if guild.me.display_avatar else None
+                # bio is stored on member? check member.bio attribute (added in 2.7)
+                member_bio = getattr(guild.me, "bio", None) or current_bio
+                if member_bio:
+                    current_bio = member_bio
+            except:
+                pass
+            e = brand_embed("Bot Appearance — Current (PER-SERVER)", f"**Server:** `{guild.name}` (`{guild.id}`)\n**Per-server nick:** `{current_nick or '(none, shows global username)'} → {self.bot.user.name}`\n**Global bot username (untouched):** `{self.bot.user.name}`\n**Bot:** {self.bot.user.mention}")
             if current_bio:
-                e.add_field(name="Current Bio (stored)", value=f"```{current_bio[:1000]}```", inline=False)
+                e.add_field(name="Current Bio — THIS SERVER ONLY", value=f"```{current_bio[:1000]}```", inline=False)
             else:
-                e.add_field(name="Current Bio", value="`not set` — use `/botappearance bio:Your text`", inline=False)
-            e.add_field(name="Usage", value="**You must provide at least one field:**\n`/botappearance name:MyBot`\n`/botappearance avatar:<file> banner:<file>`\n`/botappearance avatar_url:https://...`\n`/botappearance bio:Custom bot for Project Raff`\n`/botappearance bio:clear` — to clear bio", inline=False)
-            e.add_field(name="Fields", value="`name`: 1-32 chars (per-server nick)\n`avatar`: file **or** `avatar_url`: CDN link (`https://...`)\n`banner`: file **or** `banner_url`: CDN link (global)\n`bio`: 1-300 chars, stored per-guild in DB", inline=False)
+                e.add_field(name="Current Bio — THIS SERVER", value="`not set` — use `/botappearance bio:Your text` (max 190, per-guild only)", inline=False)
+            # Show per-guild vs global distinction
+            try:
+                has_per_guild_avatar = getattr(guild.me, "guild_avatar", None) is not None or (guild.me.display_avatar.url != self.bot.user.display_avatar.url if guild.me.display_avatar and self.bot.user.display_avatar else False)
+                avatar_state = "Custom per-server avatar set" if has_per_guild_avatar else "Using global avatar (no per-server override)"
+                e.add_field(name="Avatar — THIS SERVER", value=f"`{avatar_state}` — per-guild only; global bot avatar unchanged.", inline=False)
+            except:
+                pass
+            e.add_field(name="Usage — ALL PER-SERVER, GLOBAL UNTOUCHED", value="**Provide at least one field — change affects THIS server only:**\n`/botappearance name:MyBot` — per-guild nick\n`/botappearance avatar:<file>` — per-guild avatar\n`/botappearance avatar_url:https://...` — per-guild avatar via URL\n`/botappearance banner:<file>` — per-guild banner (requires guild has banner feature)\n`/botappearance bio:Custom bot for Project Raff` — per-guild bio (190 chars)\n`/botappearance bio:clear` — clear per-guild bio\n\nMix fields: `/botappearance name:Helper avatar:<file> bio:24/7 in VC`", inline=False)
+            e.add_field(name="Fields (all per-guild)", value="`name`: 1-32 chars (nick in this guild only)\n`avatar`: file **or** `avatar_url`: CDN link (`https://...`, <8MB, JPEG/PNG/GIF/WEBP) — per-guild avatar\n`banner`: file **or** `banner_url`: CDN link (<8MB) — per-guild banner, this guild only\n`bio`: 1-190 chars, per-guild member bio (Discord 2.7 `guild.me.edit(bio=)`, not global)", inline=False)
+            e.add_field(name="Guarantee", value="✅ **Global bot profile (username / avatar / banner / bio outside this guild) is NEVER modified.** Only `guild.me.edit(...)` (`edit_my_member`) is used. No `bot.user.edit` is called.", inline=False)
             e.add_field(name="Who can use?", value="Premium users (`/details` shows `premium: true`) and auth owners (`OWNER_IDS` in `.env`).", inline=False)
-            e.set_footer(text="ELLEN AUTH • Bot Appearance • Premium+Owner only")
+            e.set_footer(text="ELLEN AUTH • Bot Appearance • Per-server only • Global untouched • Premium+Owner")
             await interaction.response.send_message(embed=e, ephemeral=True)
             return
 
@@ -135,21 +153,21 @@ class BotAppearanceCog(commands.Cog):
                 await interaction.followup.send(embed=error_embed("Invalid name", "Name must be 1-32 characters."), ephemeral=True)
                 return
         elif name is not None and name.strip() == "":
-            name = None  # ignore empty
+            name = None
 
-        # Validate bio intent (including clear)
-        bio_action = None  # "set" or "clear" or None
+        # Validate bio intent (Discord 2.7 member bio max 190, not 300)
+        bio_action = None
         bio_stripped = None
         if bio is not None:
-            # bio provided (could be "clear", "reset", "none", "" or actual text)
             raw = bio.strip()
             if raw == "" or raw.lower() in ("clear", "reset", "none", "remove"):
                 bio_action = "clear"
                 bio_stripped = ""
             else:
                 bio_stripped = raw
-                if len(bio_stripped) > 300:
-                    await interaction.followup.send(embed=error_embed("Bio too long", f"Bio max 300 characters (you sent {len(bio_stripped)})."), ephemeral=True)
+                if len(bio_stripped) > 190:
+                    # Also allow up to 300 stored but Discord will truncate; enforce 190 for per-guild edit
+                    await interaction.followup.send(embed=error_embed("Bio too long", f"Per-guild bio max **190** characters (Discord limit). You sent {len(bio_stripped)}. Up to 190 will be stored and set via guild.me.edit(bio=)."), ephemeral=True)
                     return
                 bio_action = "set"
 
@@ -196,63 +214,64 @@ class BotAppearanceCog(commands.Cog):
                 await interaction.followup.send(embed=error_embed("Banner URL failed", "Could not download from URL."), ephemeral=True)
                 return
 
-        # Apply changes
+        # Apply changes — ALL via guild.me.edit (per-guild only, NEVER bot.user.edit)
         applied = []
         errors = []
 
-        # 1) Name -> per-guild nickname (guild.me.edit nick)
+        # 1) Name -> per-guild nickname (guild.me.edit nick) — per-server only
         if name is not None:
             try:
-                await guild.me.edit(nick=name)
-                applied.append(f"**Name** → `{name}` (per-server nick in **{guild.name}**)")
+                await guild.me.edit(nick=name, reason=f"botappearance by {interaction.user.id} per-guild nick")
+                applied.append(f"**Name** → `{name}` (per-server nick in **{guild.name}** — global username `{self.bot.user.name}` untouched)")
             except discord.Forbidden:
-                errors.append("Name: missing `Manage Nicknames` or hierarchy (bot role must be above its own nick)")
-                # Try global username as fallback
-                try:
-                    await self.bot.user.edit(username=name)
-                    applied.append(f"**Name** → `{name}` (global username fallback)")
-                except Exception as e2:
-                    errors.append(f"Name global fallback failed: {e2}")
+                errors.append("Name: missing `Change Nickname` or hierarchy (bot role must be above target; Manage Nicknames not needed for own nick but position matters)")
             except Exception as e:
-                try:
-                    await self.bot.user.edit(username=name)
-                    applied.append(f"**Name** → `{name}` (global username, per-guild nick failed: {e})")
-                except Exception as e2:
-                    errors.append(f"Name failed: {e2}")
+                errors.append(f"Name failed (per-server only, global untouched): {e}")
 
-        # 2) Avatar -> per-guild avatar (guild.me.edit avatar)
+        # 2) Avatar -> per-guild avatar (guild.me.edit avatar) — per-server only
         if avatar_bytes is not None:
             try:
-                await guild.me.edit(avatar=avatar_bytes)
-                applied.append(f"**Avatar** → updated from {avatar_source} (per-server in **{guild.name}**)")
+                await guild.me.edit(avatar=avatar_bytes, reason=f"botappearance avatar by {interaction.user.id} per-guild")
+                applied.append(f"**Avatar** → updated from {avatar_source} (per-server in **{guild.name}** — global avatar untouched)")
             except discord.Forbidden:
-                errors.append("Avatar: missing permission to change guild avatar (try moving bot role higher)")
-                try:
-                    await self.bot.user.edit(avatar=avatar_bytes)
-                    applied.append(f"**Avatar** → global avatar updated (guild avatar not permitted, used global)")
-                except Exception as e2:
-                    errors.append(f"Avatar global also failed: {e2}")
+                errors.append("Avatar: missing permission to change per-guild avatar (bot needs permission to edit own member; ensure not rate-limited)")
+            except discord.HTTPException as e:
+                # Common errors: 400 bad image, 429 rate limit, 403 missing banner feature
+                errors.append(f"Avatar per-server failed: {e.text if hasattr(e,'text') else e} (global avatar untouched)")
             except Exception as e:
-                errors.append(f"Avatar failed: {e}")
-                try:
-                    await self.bot.user.edit(avatar=avatar_bytes)
-                    applied.append(f"**Avatar** → global avatar updated (fallback)")
-                except:
-                    pass
+                errors.append(f"Avatar per-server failed: {e} (global untouched)")
 
-        # 3) Banner -> global (bot.user.edit banner)
+        # 3) Banner -> per-guild banner (guild.me.edit banner) — per-server only, NEVER global
         if banner_bytes is not None:
             try:
-                await self.bot.user.edit(banner=banner_bytes)
-                applied.append(f"**Banner** → global banner updated from {banner_source}")
+                await guild.me.edit(banner=banner_bytes, reason=f"botappearance banner by {interaction.user.id} per-guild")
+                applied.append(f"**Banner** → per-server banner updated from {banner_source} (in **{guild.name}** only — global banner untouched)")
             except discord.Forbidden:
-                errors.append("Banner: bot cannot change banner (needs Nitro/bot banner feature)")
+                errors.append("Banner: bot cannot set per-guild banner here (guild may not support member banners, or no permission)")
+            except discord.HTTPException as e:
+                txt = getattr(e, 'text', str(e))
+                if "banner" in txt.lower() or "400" in str(e.status) if hasattr(e,'status') else False:
+                    errors.append(f"Banner per-server failed: {txt[:200]} (global untouched — per-guild banners require Discord member banner feature, available in some guilds)")
+                else:
+                    errors.append(f"Banner per-server failed: {txt[:200]} (global untouched)")
             except Exception as e:
-                errors.append(f"Banner global edit failed: {e} — stored for reference")
+                errors.append(f"Banner per-server failed: {e} (global untouched)")
 
-        # 4) Bio -> stored per-guild in DB + global fallback + presence feedback
+        # 4) Bio -> per-guild bio (guild.me.edit bio) — per-server only, NEVER global, stored per-guild DB
         if bio_action == "set":
             bio_val = bio_stripped
+            # First try Discord per-guild member bio edit (guild.me.edit bio)
+            try:
+                await guild.me.edit(bio=bio_val, reason=f"botappearance bio by {interaction.user.id} per-guild")
+                applied.append(f"**Bio** → `{bio_val[:60]}{'...' if len(bio_val)>60 else ''}` (per-server bio in **{guild.name}** — global bio untouched)")
+            except discord.Forbidden:
+                errors.append("Bio per-server edit forbidden (missing permission)")
+            except discord.HTTPException as e:
+                txt = getattr(e, 'text', str(e))
+                errors.append(f"Bio per-server Discord edit failed: {txt[:200]} — still stored in DB per-guild, global untouched")
+            except Exception as e:
+                errors.append(f"Bio per-server edit failed: {e} — still stored in DB, global untouched")
+            # Persist per-guild bio in DB for audit/display (guild_settings) — NO global_bio
             try:
                 from api.mongo import get_mongo
                 import datetime as dt
@@ -262,26 +281,19 @@ class BotAppearanceCog(commands.Cog):
                     {"$set": {"bio": bio_val, "bio_updated_by": str(interaction.user.id), "bio_updated_at": dt.datetime.now(dt.timezone.utc), "guild_name": guild.name}},
                     upsert=True
                 )
-                await m["bot_config"].update_one(
-                    {"_id": "global_bio"},
-                    {"$set": {"bio": bio_val, "guild_id": str(guild.id), "updated_by": str(interaction.user.id), "updated_at": dt.datetime.now(dt.timezone.utc)}},
-                    upsert=True
-                )
-                applied.append(f"**Bio** → `{bio_val[:60]}{'...' if len(bio_val)>60 else ''}` (stored per-server in DB)")
-                # Immediate presence feedback (will rotate after 10s via main.py rotation)
-                try:
-                    from config import settings as _s
-                    if _s.bot_status_resolved != "streaming":
-                        await self.bot.change_presence(
-                            status=discord.Status.online,
-                            activity=discord.Activity(type=discord.ActivityType.playing, name=bio_val[:128])
-                        )
-                        applied.append(f"**Bio** → presence temporarily `Playing {bio_val[:40]}` (rotates every 10s)")
-                except Exception as pe:
-                    warn(f"Bio presence set failed: {pe}")
+                # Note: NOT storing in bot_config global — per-server isolation guaranteed
+                if not any("Bio" in a for a in applied):
+                    applied.append(f"**Bio** → stored `{bio_val[:60]}` in DB per-server (guild_settings) — global untouched")
             except Exception as e:
-                errors.append(f"Bio store failed: {e}")
+                errors.append(f"Bio DB store failed: {e}")
         elif bio_action == "clear":
+            # Clear per-guild bio via guild.me.edit(bio="") or None
+            try:
+                # Discord expects "" or None to clear bio
+                await guild.me.edit(bio="", reason=f"botappearance bio clear by {interaction.user.id} per-guild")
+                applied.append("**Bio** → cleared (per-server bio removed, global untouched)")
+            except Exception as e:
+                errors.append(f"Bio clear per-server Discord edit failed: {e} — will clear DB anyway")
             try:
                 from api.mongo import get_mongo
                 m = get_mongo()
@@ -289,18 +301,12 @@ class BotAppearanceCog(commands.Cog):
                     {"guild_id": str(guild.id)},
                     {"$unset": {"bio": "", "bio_updated_by": "", "bio_updated_at": ""}},
                 )
-                # Only clear global if this guild was the source
-                try:
-                    g = await m["bot_config"].find_one({"_id": "global_bio"})
-                    if g and g.get("guild_id") == str(guild.id):
-                        await m["bot_config"].delete_one({"_id": "global_bio"})
-                except:
-                    pass
-                applied.append("**Bio** → cleared (per-server)")
+                if not any("Bio" in a and "clear" in a.lower() for a in applied):
+                    applied.append("**Bio** → cleared in DB per-server (global untouched)")
             except Exception as e:
-                errors.append(f"Bio clear failed: {e}")
+                errors.append(f"Bio clear DB failed: {e}")
 
-        # Persist overall per-guild appearance in DB for audit
+        # Persist overall per-guild appearance in DB for audit — NO global touch
         try:
             from api.mongo import get_mongo
             import datetime as dt
@@ -315,29 +321,30 @@ class BotAppearanceCog(commands.Cog):
                     "last_avatar_source": avatar_source,
                     "last_banner_source": banner_source,
                     "last_bio_action": bio_action,
+                    "per_server_guarantee": "guild.me.edit only, global untouched",
                 }, "$setOnInsert": {"created_at": dt.datetime.now(dt.timezone.utc)}},
                 upsert=True
             )
         except:
             pass
 
-        # Build response embed
+        # Build response embed — reassure per-server
         if applied or errors:
-            e = brand_embed("Bot Appearance Updated", f"**Server:** `{guild.name}` (`{guild.id}`)\n**By:** <@{interaction.user.id}>")
+            e = brand_embed("Bot Appearance Updated — PER-SERVER ONLY", f"**Server:** `{guild.name}` (`{guild.id}`) — changes apply **only here**\n**By:** <@{interaction.user.id}>\n**Guarantee:** Global bot profile (`{self.bot.user.name}`) untouched — only `guild.me` (this guild's member) was edited.")
             if applied:
-                e.add_field(name="Applied", value="\n".join(applied)[:1024], inline=False)
+                e.add_field(name="Applied (this guild only)", value="\n".join(applied)[:1024], inline=False)
             if errors:
-                e.add_field(name="Notes / Errors", value="\n".join(errors)[:1024], inline=False)
-            e.add_field(name="Note", value="Name/avatar are **per-server** (this guild only). Banner is **global** (all guilds). Bio is stored per-server in DB (`guild_settings.bio`) and global fallback (`bot_config`), shown in `/botappearance` and as temporary presence. Discord has no bot BIO API - presence is best visible feedback.", inline=False)
-            e.set_footer(text="ELLEN AUTH • Bot Appearance • Premium+Owner only")
+                e.add_field(name="Notes / Errors (global untouched)", value="\n".join(errors)[:1024], inline=False)
+            e.add_field(name="Isolation Guarantee", value="All edits used `await guild.me.edit(...)` (`edit_my_member` per-guild). **No** `bot.user.edit` (global) was called. Avatar/banner/bio/nick in other servers and the bot's main profile remain unchanged. Verify by checking bot profile in another server.", inline=False)
+            e.set_footer(text="ELLEN AUTH • Bot Appearance • Per-server only • Global untouched • Premium+Owner")
             await interaction.followup.send(embed=e, ephemeral=True)
             try:
-                info(f"[BOTAPPEAR] guild {guild.id} by {interaction.user.id} applied {len(applied)} errors {len(errors)}")
-                await log_admin("Bot Appearance", str(interaction.user.id), guild.name, f"guild {guild.id} name={name or '—'} avatar={bool(avatar_bytes)} banner={bool(banner_bytes)} bio={bio_action}")
+                info(f"[BOTAPPEAR PER-SERVER] guild {guild.id} by {interaction.user.id} applied {len(applied)} errors {len(errors)}")
+                await log_admin("Bot Appearance (per-server)", str(interaction.user.id), guild.name, f"guild {guild.id} name={name or '—'} avatar={bool(avatar_bytes)} banner={bool(banner_bytes)} bio={bio_action} — global untouched")
             except:
                 pass
         else:
-            await interaction.followup.send(embed=error_embed("No changes", "No valid fields were applied."), ephemeral=True)
+            await interaction.followup.send(embed=error_embed("No changes", "No valid fields were applied (all per-server, global untouched)."), ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(BotAppearanceCog(bot))

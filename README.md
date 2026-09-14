@@ -231,7 +231,7 @@ python -m bot.main
 | **Users** | `/user-create app username password [subscription]` `/user-list/info/delete/ban/unban/reset-hwid/edit` — per-key hwid_lock true by default |
 | **Data** | `/var-set/list/delete` `/app-stats` `/sessions` `/blacklist-add` |
 | **Owner** | `/client-list/info/set-premium/set-limits` <br> `/serverlist` `10 per msg` <code>1. name | ID: id | Members: count</code> <br> `/premiumlist` `10 per msg` (public) |
-| **Bot Appearance** (premium+owner) | `/botappearance [name] [avatar] [avatar_url] [banner] [banner_url] [bio]` — per-server nick/avatar + global banner/bio<br>`bio` stored in DB (`guild_settings` + `bot_config`) + visible as `Playing bio` presence (Discord has no bio API) — `bio:clear` to reset<br>*No args → shows current appearance* |
+| **Bot Appearance** (premium+owner) — **PER-SERVER ONLY** | `/botappearance [name] [avatar] [avatar_url] [banner] [banner_url] [bio]` — **ALL per-server via `guild.me.edit`** (nick/avatar/banner/bio for THIS guild only)<br>**Guarantee: bot's GLOBAL profile (username/avatar/banner/bio) is NEVER touched — only `edit_my_member` per-guild**<br>`bio` per-guild member bio (Discord 2.7, max 190) — `bio:clear` to reset • `banner` per-guild if guild supports member banners<br>*No args → shows current per-server appearance* |
 | **Voice 24/7 — Marketing** | `/join` → join your VC (moves if needed, checks perms)<br>`/247` *(preferred)* or `/24-7` → Enable/Disable 24/7 button (must be in same VC; persists in `vc_247` Mongo, **rejoins on restart/reload/disconnect**)<br>`/leave` → Yes/No buttons (must be in bot's VC, clears 24/7)<br> *Auto-reconnect via `on_voice_state_update` + `on_ready` stagger* |
 | **Utility** | `/commands` (auto), `/ping` (`bot`/`db`/`api` ms), `/stats` (servers/users/uptime/cpu/load/`shard 0/1`/versions), `/uptime`, `/servercount`, `/usercount`, `/help` (full categorized) |
 | **Mention** | `@ELLEN AUTH` → public embed with quick start + invite/support |
@@ -283,9 +283,9 @@ auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID per-key check
 
 **Docker:** `docker-compose up --build` — exposes `8000` (API) + bot sharded (auto `SHARD_COUNT` or auto). Monte uses `0.0.0.0:8000/health`.
 
-**Voice 24/7 persistence:** `/247` stores `guild_id → channel_id` in Mongo `vc_247`. On `on_ready` (staggered) + `on_voice_state_update` (if kicked/disconnected, rejoin after 3s + retry). Use `{bio}` placeholder in `BOT_STATUSES` to show bio in rotation.
+**Voice 24/7 persistence:** `/247` stores `guild_id → channel_id` in Mongo `vc_247`. On `on_ready` (staggered) + `on_voice_state_update` (if kicked/disconnected, rejoin after 3s + retry).
 
-**Bot Appearance:** `OWNER_IDS` premium/owners can `/botappearance` — per-guild `guild.me.edit(nick, avatar)` + global `bot.user.edit(banner)`; `bio` stored in `guild_settings.bio` + `bot_config/global_bio` and shown in presence (`Playing <bio>`) until next 10s rotation; `BOT_STATUSES` supports `{bio}`.
+**Bot Appearance — PER-SERVER ONLY (global untouched):** `OWNER_IDS` premium/owners can `/botappearance` — **ALL via `await guild.me.edit(...)`** (`edit_my_member`): `nick` (1-32), `avatar` (bytes, per-guild avatar), `banner` (bytes, per-guild member banner if guild supports), `bio` (str, max 190, per-guild member bio — Discord.py 2.7). No `bot.user.edit` is ever called; global username/avatar/banner/bio remain unchanged. Stored per-guild in `guild_settings` (`guild_id`, `bio`, `last_name`, …) for audit/display. Verify isolation: change in Guild A leaves Guild B and global profile identical.
 
 ---
 
@@ -304,7 +304,7 @@ Project Raff / ELLEN AUTH v2.4
 ├── api/ (FastAPI + motor Mongo 7, per-key hwid_lock, subscriptions/users)
 ├── bot/ (AutoSharded, cogs: clients/applications/keys/admin/access/utility/subscriptions/users/connect/botappearance/voice, emojis, webhook 7)
 │   ├── cogs/voice.py — /join /247 (/24-7 alias) /leave + 24/7 vc_247 auto-rejoin (on_ready + on_voice_state_update)
-│   └── cogs/botappearance.py — per-guild nick/avatar + global banner/bio (guild_settings + bot_config, {bio} placeholder in status rotation)
+│   └── cogs/botappearance.py — PER-SERVER ONLY (guild.me.edit nick/avatar/banner/bio, global untouched; guild_settings per-guild, no bot.user.edit, Discord 2.7)
 ├── common/ (console vibrant, webhook dual, emojis, crypto)
 ├── clients/ (python/csharp/cpp/java + exe/dll — per-key hwid_lock, version, subscriptions)
 ├── web/ (localhost + website_proxy + Website_Source dashboard)

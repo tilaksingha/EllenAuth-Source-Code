@@ -140,12 +140,11 @@ class RaffBot(commands.AutoShardedBot):
 
         async def _rotate():
             idx = 0
-            # Cache global bio, refresh every 30s (3 cycles)
-            cached_bio = None
-            cached_bio_at = 0
             while not self.is_closed():
                 try:
-                    # Resolve placeholders {usercount} {servercount} {users} {servers} {uptime} {bio}
+                    # Resolve placeholders {usercount} {servercount} {users} {servers} {uptime}
+                    # Note: bio is per-server (guild.me.edit bio) and does NOT affect global presence rotation;
+                    # global presence uses only BOT_STATUSES placeholders above (per-server bio stays isolated)
                     raw = statuses[idx % len(statuses)]
                     # Compute dynamic values
                     try:
@@ -161,25 +160,7 @@ class RaffBot(commands.AutoShardedBot):
                         uptime = f"{d}d {h}h {m}m" if d else f"{h}h {m}m" if h else f"{m}m"
                     except:
                         uptime = "0m"
-                    # Fetch global bio placeholder if needed
-                    bio_text = ""
-                    if "{bio}" in raw:
-                        try:
-                            import time as _t
-                            now_ts = _t.time()
-                            if now_ts - cached_bio_at > 30 or cached_bio is None:
-                                from api.mongo import get_mongo as _gm
-                                try:
-                                    _m = _gm()
-                                    _g = await _m["bot_config"].find_one({"_id": "global_bio"})
-                                    cached_bio = (_g.get("bio") if _g else "") or ""
-                                    cached_bio_at = now_ts
-                                except:
-                                    cached_bio = cached_bio or ""
-                            bio_text = cached_bio or "ELLEN AUTH"
-                        except:
-                            bio_text = cached_bio or ""
-                    text = raw.replace("{usercount}", str(usercount)).replace("{users}", str(usercount)).replace("{servercount}", str(servercount)).replace("{servers}", str(servercount)).replace("{uptime}", uptime).replace("{guilds}", str(servercount)).replace("{bio}", bio_text[:80])
+                    text = raw.replace("{usercount}", str(usercount)).replace("{users}", str(usercount)).replace("{servercount}", str(servercount)).replace("{servers}", str(servercount)).replace("{uptime}", uptime).replace("{guilds}", str(servercount))
                     # Parse activity type prefix: "Listening to X", "Watching X", "Playing X", "Competing in X"
                     lower = text.lower()
                     act = None
