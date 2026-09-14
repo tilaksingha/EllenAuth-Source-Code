@@ -23,57 +23,81 @@ export default function Overview() {
     let cancelled=false;
     async function load(){
       let hadNetworkError = false;
+      let statsOk = false;
+      let meOk = false;
       try{
         const token = typeof window!=="undefined" ? localStorage.getItem("raff_token") : null;
         // Fetch per-user stats (scoped to ownerid) — backend filters by token, not global totals
+        // Only network failure or 521/522/523/502/503/504 means origin down. 401/404/500 are NOT down (API still up).
         try{
           const headers:any = token ? {Authorization:`Bearer ${token}`} : {};
-          // Use webFetch-style error detection: if API is down, fetch throws TypeError
-          const res = await fetch(`/api/web/stats`, {headers});
+          const res = await fetch(`/api/web/stats`, {headers, cache: "no-store"} as any);
           if ([521,522,523,502,503,504].includes(res.status)) {
             hadNetworkError = true;
-          } else {
+          } else if (res.ok) {
             const s = await res.json().catch(()=>null);
-            // If API returns 5xx or empty HTML (abnormal data), treat as down
-            if (res.ok && s && typeof s === "object" && !Array.isArray(s)) {
-              if(!cancelled && s) setStats(s);
-            } else if (!res.ok) {
-              // 401 etc is not down, just auth
-              if (res.status >= 500) hadNetworkError = true;
+            if (s && typeof s === "object" && !Array.isArray(s)) {
+              if(!cancelled) setStats(s);
+              statsOk = true;
             }
+          } else {
+            // 401 (no token), 404, even 500 — API is still up, just auth/server error. Don't mark down.
+            // Only gateway errors above are treated as down.
           }
         }catch(e:any){
-          if (isApiDownError(e) || String(e).includes("Failed to fetch")) hadNetworkError = true;
+          // Network failure (Failed to fetch, ECONNREFUSED) → possible down, need health confirm
+          if (isApiDownError(e) || String(e).toLowerCase().includes("failed to fetch") || String(e).toLowerCase().includes("networkerror") || String(e).toLowerCase().includes("load failed")) hadNetworkError = true;
         }
         if(token){
           try{
-            const r = await fetch(`/api/web/me`, {headers:{Authorization:`Bearer ${token}`}});
+            const r = await fetch(`/api/web/me`, {headers:{Authorization:`Bearer ${token}`}, cache: "no-store"} as any);
             if ([521,522,523,502,503,504].includes(r.status)) {
               hadNetworkError = true;
             } else if(r.ok){
               const d = await r.json();
               if(!cancelled) setMe(d);
-            } else if (r.status >= 500) {
-              hadNetworkError = true;
+              meOk = true;
+            } else {
+              // 401 etc → not down
             }
           }catch(e:any){
-            if (isApiDownError(e) || String(e).includes("Failed to fetch")) hadNetworkError = true;
+            if (isApiDownError(e) || String(e).toLowerCase().includes("failed to fetch")) hadNetworkError = true;
           }
         }
-        // Extra health check: if both stats and me had no data and we had network error, mark down
-        // Also probe health endpoint directly when we suspect down
+        // Confirm with dedicated health endpoint before showing full-page CDN error.
+        // /api/health proxies to FastAPI /health and always returns 200 when API process is up.
+        // This prevents false positive when /api/web/stats returns 401/500 but health is OK.
         if (hadNetworkError) {
           try {
-            const h = await fetch(`/api/web/health`, {headers: token ? {Authorization:`Bearer ${token}`} : {}}).then(r=>r.status).catch(()=> 521);
-            if (h === 521 || h >= 500) hadNetworkError = true;
-          } catch { hadNetworkError = true; }
+            const hRes = await fetch(`/api/health`, {cache: "no-store"} as any).catch(()=> null);
+            if (hRes && [521,522,523,502,503,504].includes(hRes.status)) {
+              hadNetworkError = true; // gateway down confirmed
+            } else if (hRes && hRes.ok) {
+              // Health returned 200 → API is actually up, the earlier error was not origin down
+              hadNetworkError = false;
+            } else if (hRes && !hRes.ok) {
+              // Health returned 401/404/500 but API still responded → not origin down
+              hadNetworkError = false;
+            } else if (!hRes) {
+              // No response = network failure = still down
+              hadNetworkError = true;
+            }
+          } catch { /* keep hadNetworkError true */ }
         }
       }catch(e:any){
-        if (isApiDownError(e)) hadNetworkError = true;
+        if (isApiDownError(e)) {
+          // Double-check health before marking down
+          try {
+            const h = await fetch(`/api/health`, {cache: "no-store"} as any).then(r=>r.status).catch(()=> 521);
+            if ([521,522,523,502,503,504].includes(h) || h === 521) hadNetworkError = true;
+            else hadNetworkError = false;
+          } catch { hadNetworkError = true; }
+        }
       }
       if(!cancelled){
-        if (hadNetworkError && !stats && !me) setApiDown(true);
-        else if (hadNetworkError) setApiDown(true);
+        // Only show full-page CDN error when we have confirmed network/gateway failure AND health also down.
+        // If API is online (health 200 or 401), never show error — show dashboard as intended.
+        if (hadNetworkError) setApiDown(true);
         setLoading(false);
       }
     }

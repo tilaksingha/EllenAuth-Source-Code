@@ -28,19 +28,37 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         }).catch(()=>{});
       }
     }catch{}
-    // API health — for top bar badge (live vs down)
+    // API health — for top bar badge (live vs down) — use dedicated /api/health, not /api/web/stats (which needs auth)
+    // Only network failure or 521/522/523/502/503/504 means down; 401/404/500 do NOT mean down (API still up)
     let cancelled = false;
+    let consecutiveFails = 0;
     async function checkHealth(){
       try{
         const ctrl = new AbortController();
-        const t = setTimeout(()=> ctrl.abort(), 4000);
-        const res = await fetch(`/api/web/stats`, {method:"GET", signal: ctrl.signal} as any).catch(()=> null);
+        const t = setTimeout(()=> ctrl.abort(), 7000);
+        const res = await fetch(`/api/health`, {method:"GET", signal: ctrl.signal as any, cache: "no-store"} as any).catch(()=> null);
         clearTimeout(t);
         if(cancelled) return;
-        if(!res) { setApiLive(false); return; }
-        if([521,522,523,502,503,504].includes(res.status)) { setApiLive(false); return; }
+        if(!res) {
+          consecutiveFails += 1;
+          // Require 2 consecutive network failures to avoid flaky single timeout
+          if (consecutiveFails >= 2) setApiLive(false);
+          return;
+        }
+        if([521,522,523,502,503,504].includes(res.status)) {
+          consecutiveFails += 1;
+          if (consecutiveFails >= 2) setApiLive(false);
+          return;
+        }
+        // Any other status (200, 401, 404, even 500) means API process is up — not origin error
+        consecutiveFails = 0;
         setApiLive(true);
-      }catch{ if(!cancelled) setApiLive(false); }
+      }catch{
+        if(!cancelled) {
+          consecutiveFails += 1;
+          if (consecutiveFails >= 2) setApiLive(false);
+        }
+      }
     }
     checkHealth();
     const id = setInterval(checkHealth, 30000);

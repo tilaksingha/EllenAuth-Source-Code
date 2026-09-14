@@ -43,11 +43,10 @@ export function isApiDownError(err: any): boolean {
 
 export async function checkApiHealth(signal?: AbortSignal): Promise<boolean> {
   try {
-    // Try web health via proxy; fallback to direct RAFF_API if set
-    const res = await fetch(`/api/web/stats`, { method: "GET", headers: {}, signal } as any).then(r=>r).catch(()=>null);
-    // If we get any JSON (even 401), API is up. Only network failure means down.
+    // Use dedicated health endpoint (proxied to FastAPI /health) — always 200 when process is up, no auth needed
+    const res = await fetch(`/api/health`, { method: "GET", headers: {}, signal: signal as any, cache: "no-store" as any } as any).then(r=>r).catch(()=>null);
+    // Network failure => down; gateway errors 521/502 etc => down; any other status (200, 401, 404) means process is up
     if (res === null) return false;
-    // If status is 502/521/522 etc via Cloudflare, treat as down
     if ([521,522,523,502,503,504].includes(res.status)) return false;
     return true;
   } catch {

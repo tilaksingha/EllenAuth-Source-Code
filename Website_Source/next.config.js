@@ -12,6 +12,14 @@ const nextConfig = {
         source: "/api/web/:path*",
         destination: `${raffApi}/api/web/:path*`,
       },
+      {
+        source: "/api/health",
+        destination: `${raffApi}/health`,
+      },
+      {
+        source: "/api/ping",
+        destination: `${raffApi}/health`,
+      },
     ];
   },
 };
