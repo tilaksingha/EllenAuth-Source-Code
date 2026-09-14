@@ -17,37 +17,149 @@ from bot.embeds import brand_embed, error_embed, success_embed
 from common.console import info, warn, success, error as clog_error
 
 # ---------- Voice dependency pre-check (fixes \"PyNaCl library needed\" / \"davey library needed\" join failed) ----------
+# discord.py 2.7+ voice requires BOTH PyNaCl and davey (pip install davey). Host must have both.
 VOICE_DEPS_OK = True
 VOICE_DEPS_ERROR = ""
+VOICE_MISSING = []  # populated if any missing
 try:
     import nacl  # PyNaCl
-    # Also try to ensure discord voice can load opus (optional but logged)
-    if not discord.opus.is_loaded():
-        try:
-            discord.opus.load_opus("libopus.so.0")
-        except Exception:
+    try:
+        import davey  # required for DAVE E2EE voice in discord.py >=2.7
+    except ImportError as _de:
+        VOICE_DEPS_OK = False
+        VOICE_DEPS_ERROR = f"davey missing: {_de}"
+        VOICE_MISSING = ["davey"]
+        warn(f"[VOICE] davey missing at import: {_de} — /join will fail with 'davey library needed' until installed (pip install davey)")
+    else:
+        # Also try to ensure discord voice can load opus (optional but logged)
+        if not discord.opus.is_loaded():
             try:
-                discord.opus.load_opus("opus")
+                discord.opus.load_opus("libopus.so.0")
             except Exception:
-                pass  # opus load is not required for /join — only for audio transmission; join still needs PyNaCl only
+                try:
+                    discord.opus.load_opus("opus")
+                except Exception:
+                    pass  # opus load is not required for /join — only for audio transmission; join needs PyNaCl+davey
+        # Patch has_nacl/has_dave flags in case they were False at import time but we just imported
+        try:
+            import discord.voice_client as _vc
+            import discord.voice_state as _vs
+            if 'nacl' in globals():
+                _vc.has_nacl = True
+            try:
+                import davey
+                _vs.has_dave = True
+                _vc.has_dave = True  # voice_client expects has_dave from voice_state import, but set both
+            except: pass
+        except: pass
 except Exception as _e:
     VOICE_DEPS_OK = False
     VOICE_DEPS_ERROR = str(_e)
-    warn(f"[VOICE] PyNaCl missing at import: {_e} — /join will fail until installed (pip install PyNaCl && apt install libsodium-dev libopus-dev ffmpeg)")
+    # Determine what is missing
+    try:
+        import nacl
+        VOICE_MISSING = ["davey"] if "davey" in str(_e).lower() else ["PyNaCl/davey"]
+    except:
+        VOICE_MISSING = ["PyNaCl"]
+        try:
+            import davey
+        except:
+            VOICE_MISSING = ["PyNaCl", "davey"]
+    warn(f"[VOICE] voice deps missing at import: {_e} — /join will fail until installed (pip install PyNaCl davey && apt install libsodium-dev libopus-dev ffmpeg) missing={VOICE_MISSING}")
 
-def _voice_dep_embed_hint() -> str:
+def _voice_dep_embed_hint(missing: list | None = None) -> str:
+    miss = missing or VOICE_MISSING or ["PyNaCl", "davey"]
+    miss_str = " + ".join(f"`{m}`" for m in miss)
     return (
         "**Voice dependencies missing on host.**\n"
-        "Host needs `PyNaCl` + `libsodium` + `opus`:\n"
+        f"Host needs {miss_str} + `libsodium` + `opus`:\n"
         "```bash\n"
-        "pip install -U PyNaCl discord.py[voice]\n"
+        "pip install -U PyNaCl davey discord.py[voice]\n"
+        "# or (repo has correct pins):\n"
+        "pip install -r requirements.txt  # contains discord.py[voice] PyNaCl davey\n"
         "# Debian/Ubuntu host / Docker:\n"
         "apt update && apt install -y libsodium-dev libopus-dev ffmpeg libffi-dev gcc python3-dev\n"
         "pip install -r requirements.txt\n"
         "```\n"
         "Pterodactyl: reinstall via `egg.json` install script or run above in Startup console, then restart.\n"
-        "After install, retry `/join`."
+        "After install, retry `/join`. Bot also tries auto-install at runtime before failing."
     )
+
+async def _ensure_voice_deps_runtime() -> tuple[bool, str]:
+    """
+    Runtime auto-install: if PyNaCl or davey missing, attempt pip install.
+    Returns (ok, log). Runs pip in thread to not block event loop.
+    Called from /join and 24/7 toggle before connect.
+    """
+    global VOICE_DEPS_OK, VOICE_DEPS_ERROR, VOICE_MISSING  # type: ignore
+    # Fast path — both importable
+    try:
+        import nacl
+        import davey
+        # Patch flags for discord.py if needed
+        try:
+            import discord.voice_client as _vc
+            import discord.voice_state as _vs
+            _vc.has_nacl = True
+            _vs.has_dave = True
+            # voice_client imports has_dave from voice_state, so set there too
+            try:
+                import discord.voice_client as _vc2
+                _vc2.has_dave = True
+            except: pass
+        except: pass
+        return True, "already ok"
+    except Exception as _e:
+        pass
+    # Need install
+    import subprocess
+    import sys as _sys
+    info("[VOICE] runtime auto-install attempting PyNaCl + davey ...")
+    def _pip_install():
+        cmd = [_sys.executable, "-m", "pip", "install", "--no-cache-dir", "--upgrade", "PyNaCl", "davey", "discord.py[voice]"]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            return res.returncode, (res.stdout or "") + "\n" + (res.stderr or "")
+        except Exception as e:
+            return 1, str(e)
+    try:
+        ret, log = await asyncio.to_thread(_pip_install)
+        # Truncate log
+        log_short = (log or "")[-1200:]
+        if ret != 0:
+            warn(f"[VOICE] pip auto-install returned {ret}: {log_short[-500:]}")
+        # Try re-import after install
+        try:
+            # Invalidate caches and re-import
+            import importlib
+            import sys as _sys2
+            # Force reimport by clearing
+            for mod in ["nacl", "davey"]:
+                if mod in _sys2.modules:
+                    try: del _sys2.modules[mod]
+                    except: pass
+            import nacl  # noqa
+            import davey  # noqa
+            # Patch discord flags again
+            try:
+                import discord.voice_client as _vc
+                import discord.voice_state as _vs
+                _vc.has_nacl = True
+                _vs.has_dave = True
+                _vc.has_dave = True
+            except: pass
+            success(f"[VOICE] runtime auto-install succeeded — PyNaCl + davey now available")
+            # Also update global flag for next calls (global already declared at top)
+            VOICE_DEPS_OK = True
+            VOICE_DEPS_ERROR = ""
+            VOICE_MISSING = []
+            return True, f"auto-installed ok: {log_short[-400:]}"
+        except Exception as e2:
+            warn(f"[VOICE] auto-install failed still missing after pip: {e2} log {log_short[-400:]}")
+            return False, f"pip ret={ret} log={log_short[-600:]} import_err={e2}"
+    except Exception as e:
+        warn(f"[VOICE] auto-install exception: {e}")
+        return False, str(e)
 
 # ---------- Helpers ----------
 def _is_premium_or_owner_sync(client, did: str) -> bool:
@@ -174,23 +286,22 @@ class Toggle247View(discord.ui.View):
         bot_vc = self.guild.voice_client
 
         if not self.enabled:
-            # Enable — check voice deps first (PyNaCl/libsodium)
-            _voice_ok = VOICE_DEPS_OK
-            if not _voice_ok:
-                try:
-                    import nacl
-                    _voice_ok = True
-                except Exception as e:
-                    e_emb = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
-                    e_emb.add_field(name="Technical", value=f"`{VOICE_DEPS_ERROR or str(e)[:300]}`", inline=False)
-                    await interaction.response.send_message(embed=e_emb, ephemeral=True)
-                    return
+            # Enable 24/7 — ensure voice deps (PyNaCl + davey) with runtime auto-install
+            # Defer because pip install may take >3s
+            if not interaction.response.is_done():
+                await interaction.response.defer(ephemeral=True)
+            ok, log = await _ensure_voice_deps_runtime()
+            if not ok:
+                e_emb = error_embed("Enable 24/7 failed — voice deps missing", _voice_dep_embed_hint())
+                e_emb.add_field(name="Error", value=f"```{log[-800:]}```", inline=False)
+                await interaction.followup.send(embed=e_emb, ephemeral=True)
+                return
+            # Check perms / join if needed
             if not bot_vc or not bot_vc.is_connected():
                 try:
-                    # Check perms before join
                     perms = user_vc.permissions_for(self.guild.me)
                     if not perms.connect or not perms.speak:
-                        await interaction.response.send_message(embed=error_embed("No permission", f"Bot cannot `Connect`/`Speak` in **{user_vc.name}**."), ephemeral=True)
+                        await interaction.followup.send(embed=error_embed("No permission", f"Bot cannot `Connect`/`Speak` in **{user_vc.name}**."), ephemeral=True)
                         return
                     await user_vc.connect(reconnect=True, timeout=10, self_deaf=True)
                     info(f"[VOICE] 247 enable join guild {self.guild.id} channel {user_vc.id} by {self.author_id}")
@@ -200,21 +311,32 @@ class Toggle247View(discord.ui.View):
                     low = msg.lower()
                     is_dep = "pynacl" in low or "nacl" in low or "davey" in low or ("voice" in low and "library needed" in low)
                     if is_dep:
-                        e_emb = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
-                        e_emb.add_field(name="Error", value=f"```{msg[:500]}```", inline=False)
-                        await interaction.response.send_message(embed=e_emb, ephemeral=True)
+                        ok2, log2 = await _ensure_voice_deps_runtime()
+                        if ok2:
+                            try:
+                                await user_vc.connect(reconnect=True, timeout=10, self_deaf=True)
+                                info(f"[VOICE] 247 retry join success guild {self.guild.id}")
+                                bot_vc = self.guild.voice_client
+                            except Exception as e2:
+                                e_emb = error_embed("Join failed — voice deps missing (retry)", _voice_dep_embed_hint())
+                                e_emb.add_field(name="Error", value=f"```{str(e2)[:600]}```", inline=False)
+                                await interaction.followup.send(embed=e_emb, ephemeral=True)
+                                return
+                        else:
+                            e_emb = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+                            e_emb.add_field(name="Error", value=f"```{msg[:600]}```", inline=False)
+                            e_emb.add_field(name="Auto-install log", value=f"```{log2[-800:]}```", inline=False)
+                            await interaction.followup.send(embed=e_emb, ephemeral=True)
+                            return
                     else:
-                        await interaction.response.send_message(embed=error_embed("Join failed", f"Could not join **{user_vc.name}**: {e}"[:300]), ephemeral=True)
-                    return
+                        await interaction.followup.send(embed=error_embed("Join failed", f"Could not join **{user_vc.name}**: {e}"[:300]), ephemeral=True)
+                        return
             else:
                 if bot_vc.channel.id != user_vc.id:
-                    await interaction.response.send_message(embed=error_embed("Wrong VC", f"Bot is in **{bot_vc.channel.name}**, you are in **{user_vc.name}**. Join the bot's VC to toggle."), ephemeral=True)
+                    await interaction.followup.send(embed=error_embed("Wrong VC", f"Bot is in **{bot_vc.channel.name}**, you are in **{user_vc.name}**. Join the bot's VC to toggle."), ephemeral=True)
                     return
-            # Persist
-            target_channel_id = user_vc.id
-            # Use bot_vc channel if already there (same as user_vc anyway)
-            if bot_vc and bot_vc.is_connected() and bot_vc.channel:
-                target_channel_id = bot_vc.channel.id
+            # Persist 24/7 enabled
+            target_channel_id = bot_vc.channel.id if bot_vc and bot_vc.is_connected() and bot_vc.channel else user_vc.id
             await _set_247(self.guild.id, target_channel_id, True, self.author_id)
             self.enabled = True
             self.toggle_btn.label = "Disable 24/7"
@@ -223,13 +345,13 @@ class Toggle247View(discord.ui.View):
                 self.toggle_btn.emoji = discord.PartialEmoji(name="🔴")
             except:
                 pass
-            await interaction.response.send_message(embed=success_embed("24/7 Enabled", f"Bot will stay in **{user_vc.name}** 24/7 and rejoin on restart/reload."), ephemeral=True)
+            await interaction.followup.send(embed=success_embed("24/7 Enabled", f"Bot will stay in **{user_vc.name}** 24/7 and rejoin on restart/reload."), ephemeral=True)
             try:
-                # Edit original message to reflect new state (button toggle)
                 await interaction.message.edit(view=self)
             except:
                 pass
         else:
+            # Disable 24/7 — no voice deps needed
             await _clear_247(self.guild.id)
             self.enabled = False
             self.toggle_btn.label = "Enable 24/7"
@@ -238,7 +360,14 @@ class Toggle247View(discord.ui.View):
                 self.toggle_btn.emoji = discord.PartialEmoji(name="🟢")
             except:
                 pass
-            await interaction.response.send_message(embed=success_embed("24/7 Disabled", "Bot will no longer auto-rejoin on restart. Use `/leave` to make it leave now, or it will stay until you move it."), ephemeral=True)
+            # This branch may be from button interaction that is not yet deferred; handle both
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(embed=success_embed("24/7 Disabled", "Bot will no longer auto-rejoin on restart. Use `/leave` to make it leave now, or it will stay until you move it."), ephemeral=True)
+                else:
+                    await interaction.response.send_message(embed=success_embed("24/7 Disabled", "Bot will no longer auto-rejoin on restart. Use `/leave` to make it leave now, or it will stay until you move it."), ephemeral=True)
+            except:
+                await interaction.followup.send(embed=success_embed("24/7 Disabled", "24/7 disabled."), ephemeral=True)
             try:
                 await interaction.message.edit(view=self)
             except:
@@ -423,61 +552,59 @@ class VoiceCog(commands.Cog):
                 except Exception as e:
                     await interaction.response.send_message(embed=error_embed("Move failed", str(e)[:300]), ephemeral=True)
                     return
-        # Pre-check voice deps before attempting connect — fixes truncated "davey library needed" error
-        # Re-try import in case host auto-installed after startup; do not use global assignment inside class method
-        _voice_ok_now = VOICE_DEPS_OK
-        if not _voice_ok_now:
-            try:
-                import nacl  # retry in case auto-installed after startup
-                _voice_ok_now = True
-            except Exception as e:
-                warn(f"[VOICE] /join blocked guild {interaction.guild.id} — PyNaCl still missing: {e}")
-                e_embed = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
-                e_embed.add_field(name="Technical", value=f"`{VOICE_DEPS_ERROR or str(e)[:300]}`", inline=False)
-                await interaction.response.send_message(embed=e_embed, ephemeral=True)
-                return
-        # Also handle deferred case: we may have already deferred if VOICE_DEPS_OK was true, so manage both paths
+        # Pre-check voice deps with runtime auto-install — fixes "davey library needed" / "PyNaCl library needed"
+        # Defer early (pip install may take 10-20s)
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        # Ensure both PyNaCl and davey are available; auto-install if missing
+        ok, log = await _ensure_voice_deps_runtime()
+        if not ok:
+            # Auto-install failed — show hint + technical log
+            e_embed = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+            e_embed.add_field(name="Error", value=f"```{VOICE_DEPS_ERROR or log[:800]}```", inline=False)
+            e_embed.add_field(name="Auto-install log", value=f"```{log[-800:]}```", inline=False)
+            await interaction.followup.send(embed=e_embed, ephemeral=True)
+            warn(f"[VOICE] /join abort guild {interaction.guild.id} deps still missing after auto-install: {log[:300]}")
+            return
+        # Now try to connect — if still raises voice dep error, retry auto-install once more then retry
         try:
-            # Defer only if not already deferred
-            if not interaction.response.is_done():
-                await interaction.response.defer(ephemeral=True)
-            # Ensure voice deps still ok at connect time (use fresh check)
-            if not _voice_ok_now:
-                # Re-check VOICE_DEPS_OK again
-                try:
-                    import nacl
-                except Exception as e:
-                    raise RuntimeError(f"PyNaCl still missing: {e}")
             await user_vc.connect(reconnect=True, timeout=12, self_deaf=True)
             await interaction.followup.send(embed=success_embed("Joined", f"Joined **{user_vc.name}**. Use `/247` for 24/7 or `/leave` to leave."), ephemeral=True)
             info(f"[VOICE] join guild {interaction.guild.id} channel {user_vc.id} by {interaction.user.id}")
         except Exception as e:
             msg = str(e)
-            # Detect missing PyNaCl / voice libs — give actionable fix, not truncated "davey..."
             low = msg.lower()
-            is_voice_dep = "pynacl" in low or "nacl" in low or "davey" in low or ("voice" in low and ("library needed" in low or "could not" in low or "not installed" in low))
-            if is_voice_dep or not _voice_ok_now:
-                warn(f"[VOICE] Join failed voice dep guild {interaction.guild.id}: {msg} — hint: pip install PyNaCl + apt libsodium/opus")
-                e_embed = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
-                e_embed.add_field(name="Error", value=f"```{msg[:500]}```", inline=False)
-                try:
-                    if interaction.response.is_done():
-                        await interaction.followup.send(embed=e_embed, ephemeral=True)
-                    else:
-                        await interaction.response.send_message(embed=e_embed, ephemeral=True)
-                except:
+            is_voice_dep = "pynacl" in low or "nacl" in low or "davey" in low or ("voice" in low and ("library needed" in low or "could not" in low or "not installed" in low or "has_dave" in low or "has_nacl" in low))
+            if is_voice_dep:
+                warn(f"[VOICE] Join failed voice dep (retry auto-install) guild {interaction.guild.id}: {msg}")
+                # Retry auto-install once more
+                ok2, log2 = await _ensure_voice_deps_runtime()
+                if ok2:
                     try:
-                        await interaction.followup.send(embed=e_embed, ephemeral=True)
-                    except:
-                        pass
+                        await user_vc.connect(reconnect=True, timeout=12, self_deaf=True)
+                        await interaction.followup.send(embed=success_embed("Joined (after auto-install)", f"Joined **{user_vc.name}** after installing voice deps. Use `/247` for 24/7."), ephemeral=True)
+                        info(f"[VOICE] join retry success guild {interaction.guild.id}")
+                        return
+                    except Exception as e2:
+                        msg = str(e2)
+                        low = msg.lower()
+                        is_voice_dep = "pynacl" in low or "davey" in low or "nacl" in low
+                        if is_voice_dep:
+                            e_embed = error_embed("Join failed — voice deps missing (after retry)", _voice_dep_embed_hint())
+                            e_embed.add_field(name="Error", value=f"```{msg[:600]}```", inline=False)
+                            e_embed.add_field(name="Auto-install log", value=f"```{log2[-800:]}```", inline=False)
+                            await interaction.followup.send(embed=e_embed, ephemeral=True)
+                            return
+                        else:
+                            await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
+                            return
+                else:
+                    e_embed = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+                    e_embed.add_field(name="Error", value=f"```{msg[:600]}```", inline=False)
+                    e_embed.add_field(name="Auto-install log", value=f"```{log2[-800:]}```", inline=False)
+                    await interaction.followup.send(embed=e_embed, ephemeral=True)
             else:
-                try:
-                    if interaction.response.is_done():
-                        await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
-                    else:
-                        await interaction.response.send_message(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
-                except:
-                    await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
+                await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
 
     # ---------- /247 (only — /24-7 removed per spec) ----------
     @app_commands.command(name="247", description="Toggle 24/7 — bot stays in VC and rejoins on restart (shows Enable/Disable button)")

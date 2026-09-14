@@ -17,7 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt && \
-    python3 -c "import nacl; print(f'PyNaCl {nacl.__version__} OK')" || (echo "PyNaCl install failed — retry" && pip install --no-cache-dir PyNaCl && python3 -c "import nacl; print('PyNaCl retry OK')")
+    python3 -c "import nacl; print(f'PyNaCl {nacl.__version__} OK')" || (echo "PyNaCl missing — retry" && pip install --no-cache-dir PyNaCl davey && python3 -c "import nacl; print('PyNaCl retry OK')") && \
+    python3 -c "import davey; print(f'davey {davey.__version__} OK')" || (echo "davey missing — retry" && pip install --no-cache-dir davey && python3 -c "import davey; print('davey retry OK')") && \
+    python3 -c "import nacl, davey; print('Voice deps OK: PyNaCl + davey')"
 
 COPY . .
 

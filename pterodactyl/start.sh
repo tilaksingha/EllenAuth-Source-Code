@@ -29,15 +29,16 @@ echo -e "${CYAN}  ● API ${WHITE}${API_HOST:-0.0.0.0}:${API_PORT:-8000} ${GRAY}
 echo -e "${GRAY}  ──────────────────────────────────────────────────────────${RESET}"
 echo ""
 
-# --- Voice deps preflight (fixes "/join Join failed davey/library needed PyNaCl") ---
-echo -e "${GRAY}[0/2]${RESET} ${WHITE}Voice deps${RESET} ${DIM}${GRAY}PyNaCl + libsodium + opus (for /join /247)${RESET}"
+# --- Voice deps preflight (fixes "/join Join failed davey/library needed PyNaCl/davey") ---
+echo -e "${GRAY}[0/2]${RESET} ${WHITE}Voice deps${RESET} ${DIM}${GRAY}PyNaCl + davey + libsodium + opus (for /join /247)${RESET}"
+# Check PyNaCl
 if python3 -c "import nacl; print(nacl.__version__)" 2>/dev/null; then
   echo -e "${GREEN}  ● PyNaCl ${WHITE}$(python3 -c "import nacl; print(nacl.__version__)" 2>/dev/null) ${GREEN}✔${RESET}"
 else
   echo -e "${YELLOW}  ⚠ PyNaCl missing — voice /join will fail with 'PyNaCl library needed'${RESET}"
-  echo -e "${GRAY}  → attempting auto-install: pip install PyNaCl discord.py[voice]${RESET}"
-  if pip install --no-cache-dir --upgrade pip >/dev/null 2>&1; then echo -e "${GRAY}  pip upgraded${RESET}"; fi
-  if pip install --no-cache-dir PyNaCl discord.py[voice] 2>&1 | tail -5; then
+  echo -e "${GRAY}  → attempting auto-install: pip install PyNaCl davey discord.py[voice]${RESET}"
+  if python3 -m pip install --no-cache-dir --upgrade pip >/dev/null 2>&1 || pip install --no-cache-dir --upgrade pip >/dev/null 2>&1; then echo -e "${GRAY}  pip upgraded${RESET}"; fi
+  if python3 -m pip install --no-cache-dir PyNaCl davey discord.py[voice] 2>&1 | tail -8 || pip install --no-cache-dir PyNaCl davey discord.py[voice] 2>&1 | tail -8; then
     if python3 -c "import nacl" 2>/dev/null; then
       echo -e "${GREEN}  ● PyNaCl auto-installed ✔ — /join should now work${RESET}"
     else
@@ -48,7 +49,30 @@ else
     echo -e "${YELLOW}  pip auto-install failed — run manually: pip install -r requirements.txt${RESET}"
   fi
 fi
-# Opus check (non-blocking — join only needs PyNaCl, opus needed for audio)
+# Check davey (new in discord.py 2.7 — required for voice, error "davey library needed")
+if python3 -c "import davey; print(davey.__version__)" 2>/dev/null; then
+  echo -e "${GREEN}  ● davey ${WHITE}$(python3 -c "import davey; print(davey.__version__)" 2>/dev/null) ${GREEN}✔${RESET}"
+else
+  echo -e "${YELLOW}  ⚠ davey missing — voice /join will fail with 'davey library needed in order to use voice'${RESET}"
+  echo -e "${GRAY}  → attempting auto-install: pip install davey${RESET}"
+  if python3 -m pip install --no-cache-dir davey 2>&1 | tail -8 || pip install --no-cache-dir davey 2>&1 | tail -8; then
+    if python3 -c "import davey" 2>/dev/null; then
+      echo -e "${GREEN}  ● davey auto-installed ✔ — /join should now work${RESET}"
+    else
+      echo -e "\033[38;5;196m  ✘ davey still missing after pip — check pip logs above${RESET}"
+      echo -e "${GRAY}  Host fix: pip install -r requirements.txt (contains davey>=0.1.0) or pip install davey${RESET}"
+    fi
+  else
+    echo -e "${YELLOW}  pip install davey failed — run manually: pip install davey${RESET}"
+  fi
+fi
+# Final combined check
+if python3 -c "import nacl, davey" 2>/dev/null; then
+  echo -e "${GREEN}  ● Voice deps ${WHITE}PyNaCl + davey ✔ — /join ready${RESET}"
+else
+  echo -e "${YELLOW}  ⚠ Voice deps incomplete — after host fix, restart bot and retry /join${RESET}"
+fi
+# Opus check (non-blocking — join needs PyNaCl+davey, opus for audio)
 if python3 -c "import discord; discord.opus.load_opus('libopus.so.0')" 2>/dev/null; then
   echo -e "${GREEN}  ● Opus ${WHITE}libopus.so.0 ✔${RESET}"
 else
