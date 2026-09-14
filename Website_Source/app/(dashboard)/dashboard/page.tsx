@@ -116,10 +116,12 @@ export default function Overview() {
     );
   }
 
-  // --- Origin / CDN error page when API is down (instead of abnormal "—" data) ---
+  // --- Origin / CDN error: full-page only, no dashboard chrome (matches KeyAuth screenshot) ---
+  // Layout also does full-page when apiLive===false, but this is a fallback for immediate detection
+  // inside the dashboard page itself — use fixed overlay to cover sidebar/top-bar too.
   if(apiDown){
     return (
-      <div className="-m-4 md:-m-8">
+      <div className="fixed inset-0 z-[100] bg-black overflow-auto">
         <OriginError onRetry={()=> window.location.reload()} />
       </div>
     );

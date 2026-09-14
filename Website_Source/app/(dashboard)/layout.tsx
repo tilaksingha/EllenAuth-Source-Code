@@ -4,13 +4,14 @@ import { usePathname } from "next/navigation";
 import { LayoutDashboard, AppWindow, Key, Users, Layers, Settings, LogOut, Menu, X, Shield, ExternalLink, Sliders, Ban, Activity, Crown, BookOpen } from "lucide-react";
 import { useState, useEffect } from "react";
 import { ThemeSwitcher } from "../../components/ThemeSwitcher";
+import { OriginError } from "../../components/OriginError";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<{email:string, ownerid:string}|null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [apiLive, setApiLive] = useState<boolean | null>(null);
+  const [apiLive, setApiLive] = useState<boolean | null>(null as boolean | null);
 
   useEffect(()=>{
     try{
@@ -61,6 +62,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const nav = isAdmin ? [...navBase, { href: "/dashboard/admin", label: "Admin Panel", icon: Crown, desc:"Owner / Admin only" }] : navBase;
 
   const isActive = (href:string) => pathname===href || (href!=="/dashboard" && pathname?.startsWith(href));
+
+  // When API is down / origin error (521), show ONLY the full-page error — no sidebar, top bar, or dashboard chrome.
+  // Matches KeyAuth screenshot: full black page with centered logo + red "A CDN error has occurred." + grey box.
+  // @ts-ignore — apiLive is boolean|null, check for false (down)
+  if ((apiLive as any) === false) {
+    return (
+      <div className="min-h-screen bg-black">
+        <OriginError onRetry={() => window.location.reload()} />
+      </div>
+    );
+  }
 
   const SidebarContent = () => (
     <>
