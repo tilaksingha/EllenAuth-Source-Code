@@ -33,12 +33,16 @@ class Settings(BaseSettings):
     bot_invite_link: str = Field(default="https://discord.com/oauth2/authorize?client_id=1545410426588897401&scope=bot+applications.commands&permissions=8", alias="BOT_INVITE_LINK")
     support_server_link: str = Field(default="https://discord.gg/raff", alias="SUPPORT_SERVER_LINK")
     shard_count: int = Field(default=0, alias="SHARD_COUNT")
-    # Bot appearance - global (via .env)
+    # Bot appearance - global vs per-guild isolation
+    # — Global presence only: BOT_STATUS / BOT_STREAM_URL / BOT_STATUSES control Activity/Status (online/idle/dnd...).
+    #   Global avatar/banner/bio/username are NEVER changed by code — no bot.user.edit anywhere.
+    # — Per-guild appearance: /botappearance (premium+owner) uses guild.me.edit (edit_my_member) per-server only:
+    #   avatar=bytes, banner=bytes, bio=str(190), nick=str — each per-guild, global untouched. Isolation verified.
     bot_status: str = Field(default="online", alias="BOT_STATUS")  # online / idle / dnd / invisible / streaming
     bot_stream_url: str | None = Field(default=None, alias="BOT_STREAM_URL")  # required if BOT_STATUS=streaming
     bot_status_text: str = Field(default="", alias="BOT_STATUS_TEXT")  # single status fallback
     bot_statuses: str = Field(default="", alias="BOT_STATUSES")  # JSON array or comma separated: e.g. '["Listening to /help","Watching {usercount} users"]'
-    # Per-guild bot appearance is via /botappearance command (premium+owner)
+    # Per-guild bot appearance (avatar/banner/bio/nick) is via /botappearance command (premium+owner) — guild.me.edit only, global untouched
 
     # AI — all confidential via env (per spec: every AI we use)
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
