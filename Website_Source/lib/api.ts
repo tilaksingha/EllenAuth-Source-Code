@@ -19,14 +19,68 @@ export const webApi = {
   getSecurityQuestions: () => ["What was your first pet's name?", "What city were you born in?", "What is your mother's maiden name?", "What was your childhood nickname?", "What is your favorite book?", "What street did you grow up on?", "What is your favorite movie?", "What was your first car?", "What elementary school did you attend?", "What is your favorite food?", "Who was your childhood hero?", "What is your favorite team?"],
 };
 
+// --- Origin / API down detection ---
+export function isApiDownError(err: any): boolean {
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    msg.includes("failed to fetch") ||
+    msg.includes("fetch failed") ||
+    msg.includes("networkerror") ||
+    msg.includes("network error") ||
+    msg.includes("econnrefused") ||
+    msg.includes("load failed") ||
+    msg.includes("origin error") ||
+    msg.includes("521") ||
+    msg.includes("522") ||
+    msg.includes("523") ||
+    msg.includes("502") ||
+    msg.includes("503") ||
+    msg.includes("504") ||
+    msg.includes("api is not") ||
+    msg.includes("web server is down")
+  );
+}
+
+export async function checkApiHealth(signal?: AbortSignal): Promise<boolean> {
+  try {
+    // Try web health via proxy; fallback to direct RAFF_API if set
+    const res = await fetch(`/api/web/stats`, { method: "GET", headers: {}, signal } as any).then(r=>r).catch(()=>null);
+    // If we get any JSON (even 401), API is up. Only network failure means down.
+    if (res === null) return false;
+    // If status is 502/521/522 etc via Cloudflare, treat as down
+    if ([521,522,523,502,503,504].includes(res.status)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 
 // Helper for web dashboard - uses Next.js rewrites (/api/web -> RAFF API) to avoid CORS
 export async function webFetch(path: string, opts: RequestInit & { token?: string } = {}) {
   const token = opts.token || (typeof window !== "undefined" ? localStorage.getItem("raff_token") : null);
   const headers: Record<string,string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   if (token) headers["Authorization"] = `Bearer ${token}`;
-  const res = await fetch(`/api/web${path}`, { ...opts, headers });
+  let res: Response;
+  try {
+    res = await fetch(`/api/web${path}`, { ...opts, headers });
+  } catch (e: any) {
+    // Network failure => API down / Origin error (e.g., API not live, Pterodactyl offline)
+    const err: any = new Error(`Web server is down — API not returning connection (origin error 521). ${e?.message || ""}`.trim());
+    err.cause = e;
+    err.isOriginError = true;
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || data.message || `HTTP ${res.status}`);
+  if (!res.ok) {
+    // Cloudflare-style origin errors should also be treated as API down
+    if ([521,522,523,502,503,504].includes(res.status)) {
+      const err: any = new Error(data.detail || data.message || `Web server is down (error ${res.status})`);
+      err.status = res.status;
+      err.isOriginError = true;
+      throw err;
+    }
+    throw new Error(data.detail || data.message || `HTTP ${res.status}`);
+  }
   return data;
 }

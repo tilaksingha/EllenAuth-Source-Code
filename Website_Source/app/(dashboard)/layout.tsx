@@ -10,6 +10,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<{email:string, ownerid:string}|null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [apiLive, setApiLive] = useState<boolean | null>(null);
 
   useEffect(()=>{
     try{
@@ -26,6 +27,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         }).catch(()=>{});
       }
     }catch{}
+    // API health — for top bar badge (live vs down)
+    let cancelled = false;
+    async function checkHealth(){
+      try{
+        const ctrl = new AbortController();
+        const t = setTimeout(()=> ctrl.abort(), 4000);
+        const res = await fetch(`/api/web/stats`, {method:"GET", signal: ctrl.signal} as any).catch(()=> null);
+        clearTimeout(t);
+        if(cancelled) return;
+        if(!res) { setApiLive(false); return; }
+        if([521,522,523,502,503,504].includes(res.status)) { setApiLive(false); return; }
+        setApiLive(true);
+      }catch{ if(!cancelled) setApiLive(false); }
+    }
+    checkHealth();
+    const id = setInterval(checkHealth, 30000);
+    return ()=>{ cancelled=true; clearInterval(id); };
   },[]);
 
   const navBase = [
@@ -130,7 +148,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <ThemeSwitcher />
             <a href="https://github.com/tilaksingha/RAFF_AUTH" target="_blank" className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs transition">GitHub</a>
             <div className="w-px h-6 bg-white/10 hidden sm:block" />
-            <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 hidden sm:inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> API live</span>
+            {apiLive === false ? (
+              <span className="text-[11px] px-2.5 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-red-300 hidden sm:inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" /> API down • 521</span>
+            ) : apiLive === true ? (
+              <span className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 hidden sm:inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> API live</span>
+            ) : (
+              <span className="text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/40 hidden sm:inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-white/20 animate-pulse" /> Checking…</span>
+            )}
           </div>
         </header>
 

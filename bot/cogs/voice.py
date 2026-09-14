@@ -181,16 +181,23 @@ async def _set_247(guild_id: str, channel_id: str | None, enabled: bool, set_by:
     try:
         await init_mongo()
         m = get_mongo()
+        now = dt.datetime.now(dt.timezone.utc)
         doc = {
             "guild_id": str(guild_id),
             "channel_id": str(channel_id) if channel_id else None,
             "enabled": bool(enabled),
             "set_by": str(set_by),
-            "updated_at": dt.datetime.now(dt.timezone.utc),
+            "updated_at": now,
         }
-        if enabled:
-            doc["created_at"] = dt.datetime.now(dt.timezone.utc)
-        await m["vc_247"].update_one({"guild_id": str(guild_id)}, {"$set": doc, "$setOnInsert": {"created_at": dt.datetime.now(dt.timezone.utc)}}, upsert=True)
+        # FIX: 'created_at' must only be in $setOnInsert, NOT in $set — previous
+        # code did doc['created_at']=now when enabled and also $setOnInsert created_at,
+        # causing Mongo error: "Updating the path 'created_at' would create a conflict at 'created_at'" (code 40).
+        # Now: $set never touches created_at; $setOnInsert creates it only on insert.
+        await m["vc_247"].update_one(
+            {"guild_id": str(guild_id)},
+            {"$set": doc, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
     except Exception as e:
         warn(f"[VOICE] _set_247 failed guild {guild_id}: {e}")
 

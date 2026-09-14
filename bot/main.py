@@ -20,6 +20,12 @@ intents.guilds = True
 intents.voice_states = True
 intents.members = True  # for usercount, voice member checks, and 24/7 rejoin
 
+# Stunning console helpers (rich if available)
+try:
+    from common.console import print_startup_done as _print_ready
+except:
+    _print_ready = None
+
 # Sharding: use AutoShardedBot for Pterodactyl (scales). Shard count auto or via env SHARD_COUNT.
 try:
     shard_count = int(os.getenv("SHARD_COUNT", "0") or 0)
@@ -79,22 +85,36 @@ class RaffBot(commands.AutoShardedBot):
         latency = f"{round(self.latency*1000)}ms" if self.latency else "--"
         guilds = len(self.guilds)
         shards = self.shard_count or 1
-        if IS_WIN:
-            print()
-            print(f"{GREEN}  [OK]  {settings.auth_name} READY -- {self.user}  |  ID {self.user.id}  |  Shards {shards}{RESET}")
-            print(f"{GRAY}  ----------------------------------------------------------{RESET}")
-            print(f"  {CYAN}* Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
-            print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
-            print(f"  {BRAND_NEON}* Commands{RESET}  {WHITE}website signup -> /connect -> /details -> /app-create{RESET} {GRAY}|  /help{RESET}")
-            print()
-        else:
-            print()
-            print(f"{GREEN}  ✔  {settings.auth_name} READY — {self.user}  •  ID {self.user.id}  •  Shards {shards}{RESET}")
-            print(f"{GRAY}  ──────────────────────────────────────────────────────────{RESET}")
-            print(f"  {CYAN}● Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
-            print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
-            print(f"  {BRAND_NEON}● Commands{RESET}  {WHITE}website signup → /connect → /details → /app-create{RESET} {GRAY}•  /help{RESET}")
-            print()
+        # Stunning, modern, professional ready banner — uses rich panel if available
+        try:
+            if _print_ready:
+                # Reuse common.console's stunning ready panel
+                _print_ready(settings.api_host, settings.api_port, settings.is_mongo, settings.discord_token, guilds=guilds, latency=latency)
+                # Also log bot identity with new level helpers for extra sparkle
+                from common.console import success as _succ, info as _info
+                _succ(f"{settings.auth_name} READY — {self.user}  •  ID {self.user.id}  •  Shards {shards}  •  Guilds {guilds}  •  {latency}", extra="shard 0" if shards==1 else f"{shards} shards")
+                _info(f"Invite: {settings.bot_invite_link}")
+                _info(f"Commands: website signup → /connect → /details → /app-create  •  /help  •  Voice: /join /247 /leave")
+            else:
+                raise ImportError
+        except:
+            # Fallback ANSI (kept for ultra-minimal env)
+            if IS_WIN:
+                print()
+                print(f"{GREEN}  [OK]  {settings.auth_name} READY -- {self.user}  |  ID {self.user.id}  |  Shards {shards}{RESET}")
+                print(f"{GRAY}  ----------------------------------------------------------{RESET}")
+                print(f"  {CYAN}* Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
+                print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
+                print(f"  {BRAND_NEON}* Commands{RESET}  {WHITE}website signup -> /connect -> /details -> /app-create{RESET} {GRAY}|  /help{RESET}")
+                print()
+            else:
+                print()
+                print(f"{GREEN}  ✔  {settings.auth_name} READY — {self.user}  •  ID {self.user.id}  •  Shards {shards}{RESET}")
+                print(f"{GRAY}  ──────────────────────────────────────────────────────────{RESET}")
+                print(f"  {CYAN}● Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
+                print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
+                print(f"  {BRAND_NEON}● Commands{RESET}  {WHITE}website signup → /connect → /details → /app-create{RESET} {GRAY}•  /help{RESET}")
+                print()
         # Global appearance from .env — status + rotating status texts every 10s
         # BOT_STATUS: online/idle/dnd/invisible/streaming, BOT_STREAM_URL required for streaming, BOT_STATUSES array
         try:

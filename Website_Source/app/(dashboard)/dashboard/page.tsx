@@ -5,11 +5,14 @@ import { AppWindow, Key, Users, Layers, ExternalLink, Copy, Check, Shield, Zap, 
 import Link from "next/link";
 import { useToast } from "../../../components/Toast";
 import { ConfirmModal } from "../../../components/ConfirmModal";
+import { OriginError } from "../../../components/OriginError";
+import { isApiDownError } from "../../../lib/api";
 
 export default function Overview() {
   const [stats,setStats]=useState<any>(null);
   const [me,setMe]=useState<any>(null);
   const [loading,setLoading]=useState(true);
+  const [apiDown,setApiDown]=useState(false);
   const [copied,setCopied]=useState<string|null>(null);
   const [showSecret,setShowSecret]=useState(false);
   const [disconnecting,setDisconnecting]=useState(false);
@@ -19,23 +22,60 @@ export default function Overview() {
   useEffect(()=>{
     let cancelled=false;
     async function load(){
+      let hadNetworkError = false;
       try{
         const token = typeof window!=="undefined" ? localStorage.getItem("raff_token") : null;
         // Fetch per-user stats (scoped to ownerid) — backend filters by token, not global totals
         try{
           const headers:any = token ? {Authorization:`Bearer ${token}`} : {};
-          const s = await fetch(`/api/web/stats`, {headers}).then(r=>r.json()).catch(()=>null);
-          if(!cancelled && s) setStats(s);
-        }catch{}
+          // Use webFetch-style error detection: if API is down, fetch throws TypeError
+          const res = await fetch(`/api/web/stats`, {headers});
+          if ([521,522,523,502,503,504].includes(res.status)) {
+            hadNetworkError = true;
+          } else {
+            const s = await res.json().catch(()=>null);
+            // If API returns 5xx or empty HTML (abnormal data), treat as down
+            if (res.ok && s && typeof s === "object" && !Array.isArray(s)) {
+              if(!cancelled && s) setStats(s);
+            } else if (!res.ok) {
+              // 401 etc is not down, just auth
+              if (res.status >= 500) hadNetworkError = true;
+            }
+          }
+        }catch(e:any){
+          if (isApiDownError(e) || String(e).includes("Failed to fetch")) hadNetworkError = true;
+        }
         if(token){
-          const r = await fetch(`/api/web/me`, {headers:{Authorization:`Bearer ${token}`}});
-          if(r.ok){
-            const d = await r.json();
-            if(!cancelled) setMe(d);
+          try{
+            const r = await fetch(`/api/web/me`, {headers:{Authorization:`Bearer ${token}`}});
+            if ([521,522,523,502,503,504].includes(r.status)) {
+              hadNetworkError = true;
+            } else if(r.ok){
+              const d = await r.json();
+              if(!cancelled) setMe(d);
+            } else if (r.status >= 500) {
+              hadNetworkError = true;
+            }
+          }catch(e:any){
+            if (isApiDownError(e) || String(e).includes("Failed to fetch")) hadNetworkError = true;
           }
         }
-      }catch{}
-      if(!cancelled) setLoading(false);
+        // Extra health check: if both stats and me had no data and we had network error, mark down
+        // Also probe health endpoint directly when we suspect down
+        if (hadNetworkError) {
+          try {
+            const h = await fetch(`/api/web/health`, {headers: token ? {Authorization:`Bearer ${token}`} : {}}).then(r=>r.status).catch(()=> 521);
+            if (h === 521 || h >= 500) hadNetworkError = true;
+          } catch { hadNetworkError = true; }
+        }
+      }catch(e:any){
+        if (isApiDownError(e)) hadNetworkError = true;
+      }
+      if(!cancelled){
+        if (hadNetworkError && !stats && !me) setApiDown(true);
+        else if (hadNetworkError) setApiDown(true);
+        setLoading(false);
+      }
     }
     load();
     return ()=>{ cancelled=true; }
@@ -72,6 +112,15 @@ export default function Overview() {
           {[1,2,3,4].map(i=> <div key={i} className="h-24 bg-white/5 rounded-xl" />)}
         </div>
         <div className="h-64 bg-white/5 rounded-xl" />
+      </div>
+    );
+  }
+
+  // --- Origin / CDN error page when API is down (instead of abnormal "—" data) ---
+  if(apiDown){
+    return (
+      <div className="-m-4 md:-m-8">
+        <OriginError onRetry={()=> window.location.reload()} />
       </div>
     );
   }
