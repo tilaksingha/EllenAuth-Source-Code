@@ -1,18 +1,53 @@
 """
 Project Raff — ELLEN AUTH — Voice Cog
-/join, /247 (prefer /247, fallback /24-7), /leave — VC 24/7 marketing + reconnect on restart
+/join, /247, /leave — VC 24/7 marketing + reconnect on restart
 - All checks: user must be in VC, bot must be in same VC for leave/toggle, perms, etc.
-- /247 shows Enable/Disable button, stores per-guild 24/7 in Mongo, rejoin on restart + auto-reconnect if disconnected
+- /247 (only) shows Enable/Disable button, stores per-guild 24/7 in Mongo, rejoin on restart + auto-reconnect if disconnected
+- FIX: ensure PyNaCl voice deps are validated; /join no longer shows truncated \"davey library needed\" — auto-install + clear admin guidance
 """
 import discord
 from discord import app_commands
 from discord.ext import commands
 import asyncio
+import sys
 from config import settings
 from api.mongo import init_mongo, get_mongo
 from api.helpers import get_client_by_discord, is_owner_discord
 from bot.embeds import brand_embed, error_embed, success_embed
-from common.console import info, warn, success
+from common.console import info, warn, success, error as clog_error
+
+# ---------- Voice dependency pre-check (fixes \"PyNaCl library needed\" / \"davey library needed\" join failed) ----------
+VOICE_DEPS_OK = True
+VOICE_DEPS_ERROR = ""
+try:
+    import nacl  # PyNaCl
+    # Also try to ensure discord voice can load opus (optional but logged)
+    if not discord.opus.is_loaded():
+        try:
+            discord.opus.load_opus("libopus.so.0")
+        except Exception:
+            try:
+                discord.opus.load_opus("opus")
+            except Exception:
+                pass  # opus load is not required for /join — only for audio transmission; join still needs PyNaCl only
+except Exception as _e:
+    VOICE_DEPS_OK = False
+    VOICE_DEPS_ERROR = str(_e)
+    warn(f"[VOICE] PyNaCl missing at import: {_e} — /join will fail until installed (pip install PyNaCl && apt install libsodium-dev libopus-dev ffmpeg)")
+
+def _voice_dep_embed_hint() -> str:
+    return (
+        "**Voice dependencies missing on host.**\n"
+        "Host needs `PyNaCl` + `libsodium` + `opus`:\n"
+        "```bash\n"
+        "pip install -U PyNaCl discord.py[voice]\n"
+        "# Debian/Ubuntu host / Docker:\n"
+        "apt update && apt install -y libsodium-dev libopus-dev ffmpeg libffi-dev gcc python3-dev\n"
+        "pip install -r requirements.txt\n"
+        "```\n"
+        "Pterodactyl: reinstall via `egg.json` install script or run above in Startup console, then restart.\n"
+        "After install, retry `/join`."
+    )
 
 # ---------- Helpers ----------
 def _is_premium_or_owner_sync(client, did: str) -> bool:
@@ -139,7 +174,17 @@ class Toggle247View(discord.ui.View):
         bot_vc = self.guild.voice_client
 
         if not self.enabled:
-            # Enable
+            # Enable — check voice deps first (PyNaCl/libsodium)
+            _voice_ok = VOICE_DEPS_OK
+            if not _voice_ok:
+                try:
+                    import nacl
+                    _voice_ok = True
+                except Exception as e:
+                    e_emb = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+                    e_emb.add_field(name="Technical", value=f"`{VOICE_DEPS_ERROR or str(e)[:300]}`", inline=False)
+                    await interaction.response.send_message(embed=e_emb, ephemeral=True)
+                    return
             if not bot_vc or not bot_vc.is_connected():
                 try:
                     # Check perms before join
@@ -151,7 +196,15 @@ class Toggle247View(discord.ui.View):
                     info(f"[VOICE] 247 enable join guild {self.guild.id} channel {user_vc.id} by {self.author_id}")
                     bot_vc = self.guild.voice_client
                 except Exception as e:
-                    await interaction.response.send_message(embed=error_embed("Join failed", f"Could not join **{user_vc.name}**: {e}"[:300]), ephemeral=True)
+                    msg = str(e)
+                    low = msg.lower()
+                    is_dep = "pynacl" in low or "nacl" in low or "davey" in low or ("voice" in low and "library needed" in low)
+                    if is_dep:
+                        e_emb = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+                        e_emb.add_field(name="Error", value=f"```{msg[:500]}```", inline=False)
+                        await interaction.response.send_message(embed=e_emb, ephemeral=True)
+                    else:
+                        await interaction.response.send_message(embed=error_embed("Join failed", f"Could not join **{user_vc.name}**: {e}"[:300]), ephemeral=True)
                     return
             else:
                 if bot_vc.channel.id != user_vc.id:
@@ -370,24 +423,65 @@ class VoiceCog(commands.Cog):
                 except Exception as e:
                     await interaction.response.send_message(embed=error_embed("Move failed", str(e)[:300]), ephemeral=True)
                     return
+        # Pre-check voice deps before attempting connect — fixes truncated "davey library needed" error
+        # Re-try import in case host auto-installed after startup; do not use global assignment inside class method
+        _voice_ok_now = VOICE_DEPS_OK
+        if not _voice_ok_now:
+            try:
+                import nacl  # retry in case auto-installed after startup
+                _voice_ok_now = True
+            except Exception as e:
+                warn(f"[VOICE] /join blocked guild {interaction.guild.id} — PyNaCl still missing: {e}")
+                e_embed = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+                e_embed.add_field(name="Technical", value=f"`{VOICE_DEPS_ERROR or str(e)[:300]}`", inline=False)
+                await interaction.response.send_message(embed=e_embed, ephemeral=True)
+                return
+        # Also handle deferred case: we may have already deferred if VOICE_DEPS_OK was true, so manage both paths
         try:
-            await interaction.response.defer(ephemeral=True)
-            await user_vc.connect(reconnect=True, timeout=10, self_deaf=True)
+            # Defer only if not already deferred
+            if not interaction.response.is_done():
+                await interaction.response.defer(ephemeral=True)
+            # Ensure voice deps still ok at connect time (use fresh check)
+            if not _voice_ok_now:
+                # Re-check VOICE_DEPS_OK again
+                try:
+                    import nacl
+                except Exception as e:
+                    raise RuntimeError(f"PyNaCl still missing: {e}")
+            await user_vc.connect(reconnect=True, timeout=12, self_deaf=True)
             await interaction.followup.send(embed=success_embed("Joined", f"Joined **{user_vc.name}**. Use `/247` for 24/7 or `/leave` to leave."), ephemeral=True)
             info(f"[VOICE] join guild {interaction.guild.id} channel {user_vc.id} by {interaction.user.id}")
         except Exception as e:
             msg = str(e)
-            if "PyNaCl" in msg or "voice" in msg.lower():
-                msg += " (install PyNaCl: pip install PyNaCl)"
-            await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
+            # Detect missing PyNaCl / voice libs — give actionable fix, not truncated "davey..."
+            low = msg.lower()
+            is_voice_dep = "pynacl" in low or "nacl" in low or "davey" in low or ("voice" in low and ("library needed" in low or "could not" in low or "not installed" in low))
+            if is_voice_dep or not _voice_ok_now:
+                warn(f"[VOICE] Join failed voice dep guild {interaction.guild.id}: {msg} — hint: pip install PyNaCl + apt libsodium/opus")
+                e_embed = error_embed("Join failed — voice deps missing", _voice_dep_embed_hint())
+                e_embed.add_field(name="Error", value=f"```{msg[:500]}```", inline=False)
+                try:
+                    if interaction.response.is_done():
+                        await interaction.followup.send(embed=e_embed, ephemeral=True)
+                    else:
+                        await interaction.response.send_message(embed=e_embed, ephemeral=True)
+                except:
+                    try:
+                        await interaction.followup.send(embed=e_embed, ephemeral=True)
+                    except:
+                        pass
+            else:
+                try:
+                    if interaction.response.is_done():
+                        await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
+                    else:
+                        await interaction.response.send_message(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
+                except:
+                    await interaction.followup.send(embed=error_embed("Join failed", msg[:400]), ephemeral=True)
 
-    # ---------- /247 ----------
+    # ---------- /247 (only — /24-7 removed per spec) ----------
     @app_commands.command(name="247", description="Toggle 24/7 — bot stays in VC and rejoins on restart (shows Enable/Disable button)")
     async def two47(self, interaction: discord.Interaction):
-        await self._handle_247(interaction)
-
-    @app_commands.command(name="24-7", description="Toggle 24/7 — bot stays in VC and rejoins on restart (shows Enable/Disable button)")
-    async def two47_dash(self, interaction: discord.Interaction):
         await self._handle_247(interaction)
 
     async def _handle_247(self, interaction: discord.Interaction):

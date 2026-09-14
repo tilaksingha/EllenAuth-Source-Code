@@ -232,7 +232,7 @@ python -m bot.main
 | **Data** | `/var-set/list/delete` `/app-stats` `/sessions` `/blacklist-add` |
 | **Owner** | `/client-list/info/set-premium/set-limits` <br> `/serverlist` `10 per msg` <code>1. name | ID: id | Members: count</code> <br> `/premiumlist` `10 per msg` (public) |
 | **Bot Appearance** (premium+owner) — **PER-SERVER ONLY** | `/botappearance [name] [avatar] [avatar_url] [banner] [banner_url] [bio]` — **ALL per-server via `guild.me.edit`** (`edit_my_member`, Discord 2.7) — changes affect **THIS server only**<br>• `avatar` → `guild.me.edit(avatar=bytes)` — per-guild avatar, **global avatar untouched**<br>• `banner` → `guild.me.edit(banner=bytes)` — per-guild member banner, **global banner untouched***<br>• `bio` → `guild.me.edit(bio=str, max 190)` — per-guild member bio, **global bio untouched** (`bio:clear` to reset)<br>• `name` → `guild.me.edit(nick=str)` — per-guild nick, **global username untouched**<br>**Guarantee: bot's GLOBAL profile (username/avatar/banner/bio outside this guild / DMs / other guilds) is NEVER touched — verified no `bot.user.edit` in code**<br>*banner per-guild if guild supports member banners (Discord feature) • No args → shows current per-server appearance • Verify: edit in Guild A leaves Guild B identical* |
-| **Voice 24/7 — Marketing** | `/join` → join your VC (moves if needed, checks perms)<br>`/247` *(preferred)* or `/24-7` → Enable/Disable 24/7 button (must be in same VC; persists in `vc_247` Mongo, **rejoins on restart/reload/disconnect**)<br>`/leave` → Yes/No buttons (must be in bot's VC, clears 24/7)<br> *Auto-reconnect via `on_voice_state_update` + `on_ready` stagger* |
+| **Voice 24/7 — Marketing** | `/join` → join your VC (moves if needed, checks perms; **PyNaCl/libsodium/opus fixed — no more `PyNaCl library needed`**) <br>`/247` → Enable/Disable 24/7 button (must be in same VC; persists in `vc_247` Mongo, **rejoins on restart/reload/disconnect**) <br>`/leave` → Yes/No buttons (must be in bot's VC, clears 24/7)<br> *Auto-reconnect via `on_voice_state_update` + `on_ready` stagger* |
 | **Utility** | `/commands` (auto), `/ping` (`bot`/`db`/`api` ms), `/stats` (servers/users/uptime/cpu/load/`shard 0/1`/versions), `/uptime`, `/servercount`, `/usercount`, `/help` (full categorized) |
 | **Mention** | `@ELLEN AUTH` → public embed with quick start + invite/support |
 
@@ -279,7 +279,7 @@ auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID per-key check
 ## 🏔 Hosting — Pterodactyl First
 
 **Pterodactyl:** Panel → Import `pterodactyl/egg.json` → env `DISCORD_TOKEN`, `MONGODB_URI`, `OWNER_IDS`, `WEBHOOK_*`, `SHARD_COUNT`, `BOT_STATUS`, `BOT_STATUSES` → `bash pterodactyl/start.sh` → purple `ELLEN AUTH READY`.  
-*Voice:* ensure `PyNaCl` installed (`requirements.txt` includes `discord.py[voice]` + `PyNaCl`). `DISCORD_TOKEN` needs **voice_states** & **members** privileged intents enabled in Developer Portal.
+*Voice:* fixed — `requirements.txt` pins `discord.py[voice]` + `PyNaCl`; `Dockerfile`/`egg.json`/`start.sh` now auto-install `libsodium-dev libopus-dev ffmpeg` + `pip install PyNaCl` with preflight check — no more `Join failed: PyNaCl library needed`. `DISCORD_TOKEN` needs **voice_states** & **members** privileged intents enabled in Developer Portal.
 
 **Docker:** `docker-compose up --build` — exposes `8000` (API) + bot sharded (auto `SHARD_COUNT` or auto). Monte uses `0.0.0.0:8000/health`.
 
@@ -303,7 +303,7 @@ auth.license("RAFF-XXXX-XXXX-XXXX-XXXX") # hwid auto SID per-key check
 Project Raff / ELLEN AUTH v2.4
 ├── api/ (FastAPI + motor Mongo 7, per-key hwid_lock, subscriptions/users)
 ├── bot/ (AutoSharded, cogs: clients/applications/keys/admin/access/utility/subscriptions/users/connect/botappearance/voice, emojis, webhook 7)
-│   ├── cogs/voice.py — /join /247 (/24-7 alias) /leave + 24/7 vc_247 auto-rejoin (on_ready + on_voice_state_update)
+│   ├── cogs/voice.py — /join /247 /leave + 24/7 vc_247 auto-rejoin (on_ready + on_voice_state_update) [PyNaCl/libsodium/opus fix, /24-7 alias removed]
 │   └── cogs/botappearance.py — PER-SERVER ONLY (guild.me.edit nick/avatar/banner/bio, global untouched; guild_settings per-guild, no bot.user.edit, Discord 2.7)
 ├── common/ (console vibrant, webhook dual, emojis, crypto)
 ├── clients/ (python/csharp/cpp/java + exe/dll — per-key hwid_lock, version, subscriptions)

@@ -29,6 +29,33 @@ echo -e "${CYAN}  ● API ${WHITE}${API_HOST:-0.0.0.0}:${API_PORT:-8000} ${GRAY}
 echo -e "${GRAY}  ──────────────────────────────────────────────────────────${RESET}"
 echo ""
 
+# --- Voice deps preflight (fixes "/join Join failed davey/library needed PyNaCl") ---
+echo -e "${GRAY}[0/2]${RESET} ${WHITE}Voice deps${RESET} ${DIM}${GRAY}PyNaCl + libsodium + opus (for /join /247)${RESET}"
+if python3 -c "import nacl; print(nacl.__version__)" 2>/dev/null; then
+  echo -e "${GREEN}  ● PyNaCl ${WHITE}$(python3 -c "import nacl; print(nacl.__version__)" 2>/dev/null) ${GREEN}✔${RESET}"
+else
+  echo -e "${YELLOW}  ⚠ PyNaCl missing — voice /join will fail with 'PyNaCl library needed'${RESET}"
+  echo -e "${GRAY}  → attempting auto-install: pip install PyNaCl discord.py[voice]${RESET}"
+  if pip install --no-cache-dir --upgrade pip >/dev/null 2>&1; then echo -e "${GRAY}  pip upgraded${RESET}"; fi
+  if pip install --no-cache-dir PyNaCl discord.py[voice] 2>&1 | tail -5; then
+    if python3 -c "import nacl" 2>/dev/null; then
+      echo -e "${GREEN}  ● PyNaCl auto-installed ✔ — /join should now work${RESET}"
+    else
+      echo -e "\033[38;5;196m  ✘ PyNaCl still missing after pip — apt libsodium/opus may be missing${RESET}"
+      echo -e "${GRAY}  Host fix: apt update && apt install -y libsodium-dev libopus-dev ffmpeg libffi-dev gcc python3-dev && pip install -r requirements.txt${RESET}"
+    fi
+  else
+    echo -e "${YELLOW}  pip auto-install failed — run manually: pip install -r requirements.txt${RESET}"
+  fi
+fi
+# Opus check (non-blocking — join only needs PyNaCl, opus needed for audio)
+if python3 -c "import discord; discord.opus.load_opus('libopus.so.0')" 2>/dev/null; then
+  echo -e "${GREEN}  ● Opus ${WHITE}libopus.so.0 ✔${RESET}"
+else
+  echo -e "${GRAY}  ● Opus ${DIM}not preloaded (auto-loaded on join, install libopus-dev if voice fails)${RESET}"
+fi
+echo ""
+
 echo -e "${WHITE}${BOLD}  Starting services...${RESET}"
 
 echo -e "${GRAY}[1/2]${RESET} ${WHITE}API${RESET} ${DIM}${GRAY}uvicorn api.main:app --host ${API_HOST:-0.0.0.0} --port ${API_PORT:-8000}${RESET}"
