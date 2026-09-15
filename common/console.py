@@ -109,12 +109,20 @@ def _now() -> str:
 
 def _detect_hosting() -> bool:
     """True if on bot-hosting.net / Pterodactyl."""
+    # Legacy .env_hosting still counts, but primary is SERVER_PORT/PUBLIC_HOST or production env
     if Path(".env_hosting").exists():
         return True
-    if os.getenv("SERVER_PORT"):
+    if os.getenv("SERVER_PORT") or os.getenv("PORT"):
         return True
     if os.getenv("PUBLIC_HOST"):
         return True
+    # Also check config's is_hosting if available (production + SERVER_PORT)
+    try:
+        from config import settings as _s
+        if getattr(_s, "is_hosting", False):
+            return True
+    except:
+        pass
     return False
 
 def _hosting_details() -> dict:
@@ -129,12 +137,16 @@ def _hosting_details() -> dict:
         "external": "127.0.0.1:8000",
         "env_file": ".env_hosting" if Path(".env_hosting").exists() else ".env" if Path(".env").exists() else "env vars",
     }
-    # Try read from .env_hosting
+    # Try read from .env / .env_hosting (legacy) — unified .env now
     try:
-        if Path(".env_hosting").exists():
-            txt = Path(".env_hosting").read_text(encoding="utf-8", errors="ignore")
+        # Prefer legacy .env_hosting if exists, else .env
+        env_path = Path(".env_hosting") if Path(".env_hosting").exists() else Path(".env")
+        if env_path.exists():
+            txt = env_path.read_text(encoding="utf-8", errors="ignore")
             for line in txt.splitlines():
                 line=line.strip()
+                if line.startswith("#") or not line:
+                    continue
                 if line.startswith("PUBLIC_HOST="):
                     d["host"] = line.split("=",1)[1].strip()
                     d["node"] = d["host"].split(".")[0] if "." in d["host"] else d["host"]
@@ -169,6 +181,10 @@ def _hosting_details() -> dict:
         d["host"] = "fi16.bot-hosting.cloud"
         d["node"] = "fi16"
         d["ip"] = "37.27.141.177"
+    # Known node IP mapping (fi16 panel IP, never bind)
+    if d["is_hosting"] and d["ip"] == "127.0.0.1":
+        if d["node"] == "fi16" or d["host"] == "fi16.bot-hosting.cloud":
+            d["ip"] = "37.27.141.177"
     if d["is_hosting"] and not d["external"].startswith(d["host"]):
         d["external"] = f"{d['host']}:{d['port']}"
         d["bind"] = f"0.0.0.0:{d['port']}"

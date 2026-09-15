@@ -22,7 +22,7 @@
   },
   "scripts": {
     "installation": {
-      "script": "#!/bin/bash\napt update\napt install -y python3 python3-pip libffi-dev libsodium-dev libopus-dev ffmpeg gcc python3-dev\npip install --upgrade pip\npip install --no-cache-dir -r requirements.txt\npython3 -c \"import nacl; print('PyNaCl OK', nacl.__version__)\" || pip install --no-cache-dir PyNaCl davey\npython3 -c \"import davey; print('davey OK', davey.__version__)\" || pip install --no-cache-dir davey\npython3 -c \"import nacl, davey; print('Voice deps verified OK: PyNaCl + davey')\" || echo \"WARNING: PyNaCl/davey still missing — /join will fail with 'library needed'; see Dockerfile/start.sh\"\necho \"Install complete — voice deps verified\"",
+      "script": "#!/bin/bash\napt update\napt install -y python3 python3-pip libffi-dev libsodium-dev libopus-dev ffmpeg gcc python3-dev\npip install --upgrade pip\npip install --prefer-binary --no-cache-dir -r requirements.txt\npython3 -c \"import nacl; print('PyNaCl OK', nacl.__version__)\" || pip install --prefer-binary --no-cache-dir PyNaCl davey\npython3 -c \"import davey; print('davey OK', davey.__version__)\" || pip install --prefer-binary --no-cache-dir davey\npython3 -c \"import nacl, davey; print('Voice deps verified OK: PyNaCl + davey')\" || echo \"WARNING: PyNaCl/davey still missing — /join will fail with 'library needed'; see Dockerfile/start.sh (needs 512MB+ to build)\"\necho \"Install complete — voice deps verified (256MB-safe via wheels)\"",
       "container": "ghcr.io/pterodactyl/installers:debian",
       "entrypoint": "bash"
     }

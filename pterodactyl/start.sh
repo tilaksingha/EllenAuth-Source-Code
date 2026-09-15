@@ -39,9 +39,13 @@ else
 fi
 export API_HOST="$EFFECTIVE_HOST"
 
-# Detect hosting mode
+# Detect hosting mode (bot-hosting.net injects SERVER_PORT, e.g., 26139 on fi16)
 IS_HOSTING=false
-if [[ -f ".env_hosting" || -n "$SERVER_PORT" || "$EFFECTIVE_HOST" == "0.0.0.0" && "$RESOLVED_PORT" == "26139" ]]; then
+if [[ -n "$SERVER_PORT" || -n "$PORT" || "$EFFECTIVE_HOST" == "0.0.0.0" && "$RESOLVED_PORT" == "26139" ]]; then
+  IS_HOSTING=true
+fi
+# Legacy: .env_hosting was used before; now unified .env (check for backward compat)
+if [[ -f ".env_hosting" && "$IS_HOSTING" != true ]]; then
   IS_HOSTING=true
 fi
 PUBLIC_HOST="${PUBLIC_HOST:-fi16.bot-hosting.cloud}"
@@ -52,11 +56,12 @@ else
   PUBLIC_HOST="127.0.0.1"
 fi
 NODE="$(echo "$PUBLIC_HOST" | cut -d'.' -f1)"
-ENV_FILE=".env_hosting"
-if [[ ! -f ".env_hosting" ]]; then
+ENV_FILE=".env"
+if [[ -f ".env_hosting" ]]; then
+  ENV_FILE=".env_hosting (legacy)"
+elif [[ -f ".env" ]]; then
   ENV_FILE=".env"
-fi
-if [[ ! -f "$ENV_FILE" ]]; then
+else
   ENV_FILE="env vars"
 fi
 
@@ -84,18 +89,21 @@ echo ""
 if [[ "$NEEDS_CORRECTION" == true ]]; then
   echo -e "${YELLOW}  ⚠  Bind correction: ${WHITE}$RAW_HOST:$RESOLVED_PORT${YELLOW} → ${WHITE}0.0.0.0:$RESOLVED_PORT${YELLOW}  (Pterodactyl containers must use 0.0.0.0, never public IP)${RESET}"
   echo -e "${GRAY}     That public IP error caused: [Errno 99] cannot assign requested address ('37.27.141.177', 26139)${RESET}"
-  echo -e "${GRAY}     Fix applied automatically — ensure .env_hosting has API_HOST=0.0.0.0 and SERVER_PORT=26139${RESET}"
+  echo -e "${GRAY}     Fix applied automatically — ensure .env has API_HOST=0.0.0.0 (SERVER_PORT=26139 from panel)${RESET}"
   echo ""
 fi
 if [[ "$IS_HOSTING" == true ]]; then
   echo -e "${CYAN}  ☁ Network  ${WHITE}Node $NODE  Host $PUBLIC_HOST  IP $PUBLIC_IP  Port $RESOLVED_PORT ${GRAY}(PRIMARY = SERVER_PORT)${RESET}"
-  if [[ -f ".env_hosting" ]]; then
-    echo -e "${GREEN}  ● Env file ${WHITE}.env_hosting${GREEN} ✔  (hosting-optimized, auto-loaded by config.py)${RESET}"
+  if [[ -f ".env" ]]; then
+    echo -e "${GREEN}  ● Env file ${WHITE}.env${GREEN} ✔  unified (local+hosting, no .env_hosting needed)${RESET}"
+  elif [[ -f ".env_hosting" ]]; then
+    echo -e "${GREEN}  ● Env file ${WHITE}.env_hosting${GREEN} ✔  (legacy, now merged into .env)${RESET}"
   else
-    echo -e "${YELLOW}  ⚠  .env_hosting not found — using .env / env vars (consider creating .env_hosting for hosting)${RESET}"
+    echo -e "${YELLOW}  ⚠  No .env file — using env vars from panel${RESET}"
   fi
   echo -e "${GRAY}  Tip:  Network tab → Exposed ports → 26139 Primary = SERVER_PORT  (free tier: only primary)${RESET}"
   echo -e "${GRAY}  Code:  port = int(os.environ.get(\"SERVER_PORT\", 8000))  +  uvicorn(host=\"0.0.0.0\", port=port)${RESET}"
+  echo -e "${GRAY}  RAM:  256MB is enough with current requirements (wheels); 512MB+ needed if you unpin sqlalchemy${RESET}"
   echo ""
 fi
 
@@ -121,9 +129,9 @@ if python3 -c "import nacl; print(nacl.__version__)" 2>/dev/null; then
   echo -e "${GREEN}  ● PyNaCl ${WHITE}$(python3 -c "import nacl; print(nacl.__version__)" 2>/dev/null) ${GREEN}✔${RESET}"
 else
   echo -e "${YELLOW}  ⚠ PyNaCl missing — voice /join will fail with 'PyNaCl library needed'${RESET}"
-  echo -e "${GRAY}  → attempting auto-install: pip install PyNaCl davey discord.py[voice]${RESET}"
-  if python3 -m pip install --no-cache-dir --upgrade pip >/dev/null 2>&1 || pip install --no-cache-dir --upgrade pip >/dev/null 2>&1; then echo -e "${GRAY}  pip upgraded${RESET}"; fi
-  if python3 -m pip install --no-cache-dir PyNaCl davey discord.py[voice] 2>&1 | tail -10 || pip install --no-cache-dir PyNaCl davey discord.py[voice] 2>&1 | tail -10; then
+  echo -e "${GRAY}  → attempting auto-install: pip install --prefer-binary PyNaCl davey discord.py[voice]${RESET}"
+  if python3 -m pip install --prefer-binary --no-cache-dir --upgrade pip >/dev/null 2>&1 || pip install --prefer-binary --no-cache-dir --upgrade pip >/dev/null 2>&1; then echo -e "${GRAY}  pip upgraded${RESET}"; fi
+  if python3 -m pip install --prefer-binary --no-cache-dir PyNaCl davey discord.py[voice] 2>&1 | tail -10 || pip install --prefer-binary --no-cache-dir PyNaCl davey discord.py[voice] 2>&1 | tail -10; then
     if python3 -c "import nacl" 2>/dev/null; then
       echo -e "${GREEN}  ● PyNaCl auto-installed ✔ — /join should now work${RESET}"
     else
@@ -139,8 +147,8 @@ if python3 -c "import davey; print(davey.__version__)" 2>/dev/null; then
   echo -e "${GREEN}  ● davey ${WHITE}$(python3 -c "import davey; print(davey.__version__)" 2>/dev/null) ${GREEN}✔${RESET}"
 else
   echo -e "${YELLOW}  ⚠ davey missing — voice /join will fail with 'davey library needed in order to use voice'${RESET}"
-  echo -e "${GRAY}  → attempting auto-install: pip install davey${RESET}"
-  if python3 -m pip install --no-cache-dir davey 2>&1 | tail -10 || pip install --no-cache-dir davey 2>&1 | tail -10; then
+  echo -e "${GRAY}  → attempting auto-install: pip install --prefer-binary davey${RESET}"
+  if python3 -m pip install --prefer-binary --no-cache-dir davey 2>&1 | tail -10 || pip install --prefer-binary --no-cache-dir davey 2>&1 | tail -10; then
     if python3 -c "import davey" 2>/dev/null; then
       echo -e "${GREEN}  ● davey auto-installed ✔ — /join should now work${RESET}"
     else

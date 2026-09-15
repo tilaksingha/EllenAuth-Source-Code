@@ -2,23 +2,21 @@
 Project Raff — ELLEN AUTH — Central Configuration
 All confidential/changeable via .env (per spec: every AI, mongo, token, app id, invite, support, webhooks)
 Branding: Project Raff (project) | ELLEN AUTH (auth system, public)
-Hosting-aware: .env_hosting priority, SERVER_PORT / PORT fallback, public-IP bind fix
+Hosting-aware: unified .env (no .env_hosting), SERVER_PORT / PORT fallback, public-IP bind fix
 """
 import os
 from pathlib import Path
 from pydantic_settings import BaseSettings
 from pydantic import Field, field_validator
 
-# Hosting priority: .env_hosting overrides .env (bot-hosting.net / Pterodactyl)
-# Load order: .env_hosting (if exists) -> .env, with hosting taking precedence.
+# Unified .env — single file for local+hosting (legacy .env_hosting still supported if present)
+# Load order: .env_hosting (legacy) -> .env, hosting takes precedence if it exists.
 try:
     from dotenv import load_dotenv
     _hosting_file = Path(".env_hosting")
     _env_file = Path(".env")
     if _hosting_file.exists():
-        # Hosting file exists — load it as override
         load_dotenv(_hosting_file, override=True)
-        # Also load base .env for keys not in hosting but don't override hosting
         if _env_file.exists():
             load_dotenv(_env_file, override=False)
     elif _env_file.exists():
@@ -163,14 +161,20 @@ class Settings(BaseSettings):
             ext = ext.replace("http://","").replace("https://","").split("/")[0].split(":")[0]
             if ext:
                 return ext
-        # Heuristic: if hosting, return panel host from .env_hosting if known
-        if self.is_hosting and Path(".env_hosting").exists():
-            try:
-                for line in Path(".env_hosting").read_text().splitlines():
-                    if line.strip().startswith("PUBLIC_HOST="):
-                        val = line.split("=",1)[1].strip()
-                        if val: return val
-            except: pass
+        # Heuristic: if hosting, return panel host from .env / .env_hosting if known
+        if self.is_hosting:
+            for cand in [Path(".env_hosting"), Path(".env")]:
+                if cand.exists():
+                    try:
+                        for line in cand.read_text().splitlines():
+                            s = line.strip()
+                            if s.startswith("#"):
+                                continue
+                            if s.startswith("PUBLIC_HOST="):
+                                val = s.split("=",1)[1].strip().strip('"').strip("'")
+                                if val:
+                                    return val
+                    except: pass
         return "fi16.bot-hosting.cloud" if self.is_hosting else f"127.0.0.1"
 
     @property
