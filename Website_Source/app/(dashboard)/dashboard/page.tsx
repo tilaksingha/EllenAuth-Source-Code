@@ -22,6 +22,28 @@ export default function Overview() {
   useEffect(()=>{
     let cancelled=false;
     async function load(){
+      // 1) Health-first gate: check /api/health before loading dashboard. If down → show full error page only.
+      //    This ensures dashboard opens only when API is live, else error page is shown (no abnormal "—" data).
+      try {
+        const hCtrl = new AbortController();
+        const hT = setTimeout(()=> hCtrl.abort(), 6000);
+        const hRes = await fetch(`/api/health`, {cache: "no-store" as any, signal: hCtrl.signal as any}).catch(()=> null);
+        clearTimeout(hT);
+        if (hRes && [521,522,523,502,503,504].includes(hRes.status)) {
+          if(!cancelled) { setApiDown(true); setLoading(false); }
+          return;
+        }
+        if (!hRes) {
+          // Network failure on health — API down
+          if(!cancelled) { setApiDown(true); setLoading(false); }
+          return;
+        }
+        // Health 200/401/404 etc. means API process is up — proceed to dashboard.
+        // Any non-gateway status (even 500) is not origin down, so continue.
+      } catch {
+        // Health threw (abort etc.) — treat as not down, let stats/me decide, but don't block dashboard yet
+        // We'll do secondary health confirm later if stats fails
+      }
       let hadNetworkError = false;
       let statsOk = false;
       let meOk = false;

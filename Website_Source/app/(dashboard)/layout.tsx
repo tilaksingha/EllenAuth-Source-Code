@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, AppWindow, Key, Users, Layers, Settings, LogOut, Menu, X, Shield, ExternalLink, Sliders, Ban, Activity, Crown, BookOpen } from "lucide-react";
+import { LayoutDashboard, AppWindow, Key, Users, Layers, Settings, LogOut, Menu, X, Shield, ExternalLink, Sliders, Ban, Activity, Crown, BookOpen, Loader2 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { ThemeSwitcher } from "../../components/ThemeSwitcher";
 import { OriginError } from "../../components/OriginError";
@@ -28,36 +28,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         }).catch(()=>{});
       }
     }catch{}
-    // API health — for top bar badge (live vs down) — use dedicated /api/health, not /api/web/stats (which needs auth)
-    // Only network failure or 521/522/523/502/503/504 means down; 401/404/500 do NOT mean down (API still up)
+    // API health — gate: check FIRST before showing dashboard; if live → dashboard, else → full error page
+    // Only network failure (null) or 521/522/523/502/503/504 means down; 401/404/500 do NOT mean down
     let cancelled = false;
-    let consecutiveFails = 0;
     async function checkHealth(){
       try{
         const ctrl = new AbortController();
-        const t = setTimeout(()=> ctrl.abort(), 7000);
+        const t = setTimeout(()=> ctrl.abort(), 6000);
         const res = await fetch(`/api/health`, {method:"GET", signal: ctrl.signal as any, cache: "no-store"} as any).catch(()=> null);
         clearTimeout(t);
         if(cancelled) return;
         if(!res) {
-          consecutiveFails += 1;
-          // Require 2 consecutive network failures to avoid flaky single timeout
-          if (consecutiveFails >= 2) setApiLive(false);
+          setApiLive(false);
           return;
         }
         if([521,522,523,502,503,504].includes(res.status)) {
-          consecutiveFails += 1;
-          if (consecutiveFails >= 2) setApiLive(false);
+          setApiLive(false);
           return;
         }
         // Any other status (200, 401, 404, even 500) means API process is up — not origin error
-        consecutiveFails = 0;
         setApiLive(true);
       }catch{
-        if(!cancelled) {
-          consecutiveFails += 1;
-          if (consecutiveFails >= 2) setApiLive(false);
-        }
+        if(!cancelled) setApiLive(false);
       }
     }
     checkHealth();
@@ -81,6 +73,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const isActive = (href:string) => pathname===href || (href!=="/dashboard" && pathname?.startsWith(href));
 
+  // Gate: while checking health (null), show stunning loader — not dashboard yet.
+  // If live → dashboard opens; if down → full error page only (no chrome) — matches KeyAuth screenshot.
+  if (apiLive === null) {
+    return (
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center px-6 text-center">
+        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-brand to-brand-neon flex items-center justify-center shadow-lg shadow-brand/20 animate-pulse">◈</div>
+        <p className="mt-4 text-sm font-semibold text-white/80 flex items-center gap-2">
+          <Loader2 size={14} className="animate-spin text-brand" /> Checking API health…
+        </p>
+        <p className="mt-1 text-[11px] text-white/30">ELLEN AUTH • Project Raff • Verifying origin</p>
+      </div>
+    );
+  }
   // When API is down / origin error (521), show ONLY the full-page error — no sidebar, top bar, or dashboard chrome.
   // Matches KeyAuth screenshot: full black page with centered logo + red "A CDN error has occurred." + grey box.
   // @ts-ignore — apiLive is boolean|null, check for false (down)
