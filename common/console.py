@@ -551,9 +551,13 @@ def print_panel(api_host: str, api_port: int, mongo: bool, bot_token: str):
         # HWID & hierarchy
         table.add_row("🔐 HWID", "WindowsIdentity SID  [dim](S-1-5-21-…)[/]", "[dim]ready[/]")
         table.add_row("📂 Hierarchy", "Owner → Clients (1 app 50 keys) → Premium → App → Key", "[dim]ready[/]")
-        # Env hint row when hosting
+        # Env hint row when hosting — show actual env file
         if is_hosting:
-            table.add_row("⚙ Env", f"[dim].env_hosting  API_HOST=0.0.0.0  SERVER_PORT={ext_port}  (fix Errno 99)[/]", "[green]hosting[/]")
+            env_disp = hd['env_file']
+            # Show unified .env, not legacy .env_hosting
+            if env_disp == "env vars":
+                env_disp = ".env (panel vars)"
+            table.add_row("⚙ Env", f"[dim]{env_disp}  API_HOST=0.0.0.0  SERVER_PORT={ext_port}  (fix Errno 99)[/]", "[green]hosting[/]")
         panel = Panel(
             table,
             box=box.ROUNDED,
@@ -610,7 +614,10 @@ def print_panel(api_host: str, api_port: int, mongo: bool, bot_token: str):
         row(icons["hwid"], "HWID", "WindowsIdentity SID  (S-1-5-21-...)", GRAY)
         row(icons["hier"], "Hierarchy", "Owner -> Clients (1 app 50 keys) -> Premium -> App -> Key", WHITE)
         if is_hosting:
-            row("⚙" if not IS_WIN else "[ENV]", "Env", f".env_hosting  API_HOST=0.0.0.0  SERVER_PORT={ext_port}  (fix Errno 99)", YELLOW if not IS_WIN else GRAY)
+            env_disp = hd['env_file']
+            if env_disp == "env vars":
+                env_disp = ".env (panel vars)"
+            row("⚙" if not IS_WIN else "[ENV]", "Env", f"{env_disp}  API_HOST=0.0.0.0  SERVER_PORT={ext_port}  (fix Errno 99)", YELLOW if not IS_WIN else GRAY)
         print(f"{GRAY_DARK}{V}{RESET}  {DIM}{GRAY}  Use {WHITE}/register{GRAY} then {WHITE}/details{GRAY} to get ownerid/secret/version + app names{RESET}")
         print(f"{GRAY_DARK}{BL}{H*w}{BR}{RESET}")
         print()
