@@ -66,10 +66,10 @@ class Settings(BaseSettings):
     #   Global avatar/banner/bio/username are NEVER changed by code — no bot.user.edit anywhere.
     # — Per-guild appearance: /botappearance (premium+owner) uses guild.me.edit (edit_my_member) per-server only:
     #   avatar=bytes, banner=bytes, bio=str(190), nick=str — each per-guild, global untouched. Isolation verified.
-    bot_status: str = Field(default="online", alias="BOT_STATUS")  # online / idle / dnd / invisible / streaming
-    bot_stream_url: str | None = Field(default=None, alias="BOT_STREAM_URL")  # required if BOT_STATUS=streaming
-    bot_status_text: str = Field(default="", alias="BOT_STATUS_TEXT")  # single status fallback
-    bot_statuses: str = Field(default="", alias="BOT_STATUSES")  # JSON array or comma separated: e.g. '["Listening to /help","Watching {usercount} users"]'
+    bot_status: str = Field(default="streaming", alias="BOT_STATUS")  # online / idle / dnd / invisible / streaming — default streaming for ELLEN AUTH RPC
+    bot_stream_url: str | None = Field(default="https://www.twitch.tv/raff", alias="BOT_STREAM_URL")  # required if BOT_STATUS=streaming
+    bot_status_text: str = Field(default="EllenAuth : Best Auth Ever", alias="BOT_STATUS_TEXT")  # single status fallback
+    bot_statuses: str = Field(default='["EllenAuth : Best Auth Ever"]', alias="BOT_STATUSES")  # JSON array or comma separated: e.g. '["Listening to /help","Watching {usercount} users"]'
     # Per-guild bot appearance (avatar/banner/bio/nick) is via /botappearance command (premium+owner) — guild.me.edit only, global untouched
 
     # AI — all confidential via env (per spec: every AI we use)
