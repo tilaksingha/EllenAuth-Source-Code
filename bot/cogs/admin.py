@@ -175,7 +175,7 @@ class AdminCog(commands.Cog):
         await interaction.response.defer(ephemeral=True)
         tree_cmds = self.bot.tree.get_commands()
         is_owner = is_owner_discord(str(interaction.user.id))
-        owner_only = {"client-list","client-info","client-set-premium","client-set-limits","premiumlist","serverlist","admin","owner","client-admin","admin-access","app-stats"}
+        owner_only = {"client-list","client-info","client-set-tier","client-set-premium","client-set-limits","premiumlist","serverlist","admin","owner","client-admin","admin-access","app-stats"}
         if not is_owner:
             tree_cmds = [c for c in tree_cmds if c.name not in owner_only]
         groups = {
@@ -197,9 +197,8 @@ class AdminCog(commands.Cog):
                 if not c: continue
                 desc=(c.description or "")[:70]
                 if n=="connect":
-                    # Updated: /connect now supports code:<code> and deprecated legacy
                     if "code" not in desc.lower():
-                        desc = desc + " — use code:<code> (10-min, Recommended) or legacy email/password (deprecated)"
+                        desc = desc + " — one-time code from website Settings → Discord Linking (10-min, single-use)"
                     lines.append(f"`/{c.name}` — {desc}")
                 else:
                     lines.append(f"`/{c.name}` — {desc}")

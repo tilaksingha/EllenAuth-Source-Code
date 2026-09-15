@@ -133,8 +133,9 @@ async def web_signup(payload: SignupReq):
         "ownerid": ownerid,
         "secret": secret,
         "version": "1.0",
+        "plan_tier": "free",
         "premium": False,
-        "limits": {"max_apps": 1, "max_keys_per_app": 50, "features": {"vars": True}},
+        "limits": {"max_apps": 1, "max_keys_per_app": 30, "features": {"vars": True, "blacklist": True, "pause": True, "webhooks": False, "audit": False}},
         "password_hash": hash_password(payload.password),
         "security_questions": qas,
         "security_code_hash": sec_hash,
@@ -259,18 +260,35 @@ async def _get_client_by_token(token: str):
     return client
 
 async def _require_premium(client: dict):
-    """Premium gate for Variables (reusable pattern) — owners bypass"""
-    if client.get("premium"):
-        return
-    # Owner bypass: discord_id in OWNER_IDS
+    """Premium gate for Variables (reusable pattern) — tier-aware, owners bypass"""
+    # Tier-aware: developer & enterprise are premium, free is not
     try:
-        from api.helpers import is_owner_discord
+        from api.helpers import get_tier_preset, is_owner_discord
+        tier = (client.get("plan_tier") or ("developer" if client.get("premium") else "free")).lower()
+        preset = get_tier_preset(tier)
+        if preset.get("premium") or client.get("premium"):
+            return
+        # Check feature flag as well
+        if client.get("limits", {}).get("features", {}).get("vars"):
+            # free tier also has vars True per preset, but we gate webhooks/audit, not vars — keep vars open for free per current preset
+            # For strict premium gating, require premium tier
+            if preset["tier"] != "free":
+                return
+        # Owner bypass
         did = client.get("discord_id")
         if did and is_owner_discord(did):
             return
-    except: pass
-    # Check limits.features.vars fallback? if premium false, deny
-    raise HTTPException(status_code=402, detail="Premium required — Variables is premium-only. Upgrade to access.")
+    except Exception:
+        # Fallback to legacy premium check
+        if client.get("premium"):
+            return
+        try:
+            from api.helpers import is_owner_discord as _is_owner
+            if client.get("discord_id") and _is_owner(client.get("discord_id")):
+                return
+        except:
+            pass
+    raise HTTPException(status_code=402, detail="Premium required — Variables is premium-only. Upgrade to Developer or Enterprise.")
 
 def _parse_pagination(request: Request, default_size: int = 15):
     """Parse page/pageSize query params, default 15. Returns page, pageSize, skip."""
@@ -1552,39 +1570,40 @@ async def admin_client_premium(request: Request):
     premium = body.get("premium")
     if ownerid == "" or premium is None:
         raise HTTPException(status_code=400, detail="ownerid and premium required")
-    # allow bool or string
     if isinstance(premium, str):
         premium = premium.lower() in ("true","1","yes")
     else:
         premium = bool(premium)
-    m = get_mongo()
-    # find by ownerid or discord_id
-    filt = {"ownerid": ownerid}
-    c = await m.clients.find_one(filt)
-    if not c:
-        c = await m.clients.find_one({"discord_id": ownerid})
-        filt = {"discord_id": ownerid}
-    if not c and "@" in ownerid:
-        c = await m.clients.find_one({"email": ownerid.lower()})
-        filt = {"email": ownerid.lower()}
-    if not c:
+    from api.helpers import set_client_premium
+    ok = await set_client_premium(ownerid, premium)
+    if not ok:
         raise HTTPException(status_code=404, detail=f"Client not found for {ownerid}")
-    from config import settings as _s
-    from api.helpers import DEFAULT_MAX_APPS, DEFAULT_MAX_KEYS_PER_APP
-    upd = {"premium": premium}
-    if premium:
-        upd["limits.max_apps"] = 9999
-        upd["limits.max_keys_per_app"] = 999999
-    else:
-        upd["limits.max_apps"] = DEFAULT_MAX_APPS
-        upd["limits.max_keys_per_app"] = DEFAULT_MAX_KEYS_PER_APP
-    await m.clients.update_one(filt, {"$set": {"premium": premium, "limits.max_apps": upd["limits.max_apps"], "limits.max_keys_per_app": upd["limits.max_keys_per_app"]}})
-    # Webhook: log premium toggle for both bot and web audit
     try:
         from common.webhook import log_owner
         await log_owner("Premium Toggle (Web)", str(actor.get("discord_id") or actor.get("ownerid")), ownerid, f"premium -> {premium} (via web admin panel)")
     except: pass
     return {"success": True, "message": f"premium -> {premium} for {ownerid}"}
+
+@router.post("/admin/client/tier")
+async def admin_client_tier(request: Request):
+    body = await request.json()
+    actor = await _require_admin_by_token(request)
+    ownerid = (body.get("ownerid") or body.get("discord_id") or "").strip()
+    tier = (body.get("tier") or body.get("plan_tier") or "").strip().lower()
+    custom_limits = body.get("custom_limits")
+    if not ownerid or not tier:
+        raise HTTPException(status_code=400, detail="ownerid and tier required")
+    from api.helpers import set_client_tier, PLAN_TIER_PRESETS
+    if tier not in PLAN_TIER_PRESETS:
+        raise HTTPException(status_code=400, detail=f"Invalid tier '{tier}'. Must be one of: {list(PLAN_TIER_PRESETS.keys())}")
+    ok, msg = await set_client_tier(ownerid, tier, custom_limits)
+    if not ok:
+        raise HTTPException(status_code=404, detail=msg)
+    try:
+        from common.webhook import log_owner
+        await log_owner("Tier Change (Web)", str(actor.get("discord_id") or actor.get("ownerid")), ownerid, f"tier -> {tier}")
+    except: pass
+    return {"success": True, "message": msg}
 
 @router.post("/admin/client/admin-toggle")
 async def admin_client_admin_toggle(request: Request):

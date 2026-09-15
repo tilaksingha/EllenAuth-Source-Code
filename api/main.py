@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from config import settings
 from api.mongo import init_mongo
-from api.routes import seller, customer, web_auth, discord_link, owner, security
+from api.routes import seller, customer, web_auth, discord_link, owner, security, demo
 from common.console import print_banner, print_panel, info, success, warn, step, GRAY, WHITE, RESET, CYAN, GREEN
 
 @asynccontextmanager
@@ -25,6 +25,13 @@ async def lifespan(app: FastAPI):
         step(2,3, "Connecting MongoDB 7", "fallback")
         warn("MONGODB_URI empty — using SQLite fallback (set for prod)")
     step(3,3, "Loading routes seller+customer", "ok")
+    # Ensure demo accounts exist on boot (non-blocking)
+    try:
+        from api.routes.demo import ensure_demo_accounts
+        await ensure_demo_accounts()
+        success("Demo accounts ready (rotate every 7 days)")
+    except Exception as e:
+        warn(f"Demo accounts init failed: {e}")
     success(f"API ready at http://{settings.api_host}:{settings.api_port}  docs /docs")
     print_panel(settings.api_host, settings.api_port, settings.is_mongo, settings.discord_token)
     # --- Bug 1 debug: print real route table to verify POST /api/discord/link-code ---
@@ -127,6 +134,7 @@ app.include_router(web_auth.router)
 app.include_router(discord_link.router)
 app.include_router(owner.router)
 app.include_router(security.router)
+app.include_router(demo.router)
 
 @app.exception_handler(Exception)
 async def global_handler(request: Request, exc: Exception):

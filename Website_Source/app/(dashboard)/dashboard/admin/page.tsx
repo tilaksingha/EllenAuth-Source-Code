@@ -152,6 +152,25 @@ export default function AdminPage() {
     }catch(e:any){ showToast("error", e.message); } finally{ setToggling(null); if(confirm) setConfirm(null); }
   };
 
+  const setTier = async (ownerid:string, tier:string)=>{
+    setToggling(ownerid+"-tier");
+    try{
+      const token=getToken();
+      // Prefer owner tier endpoint, fallback to admin tier if owner endpoint fails then premium fallback
+      let r = await fetch(`/api/owner/client/tier`, {method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`}, body: JSON.stringify({ ownerid, tier })});
+      let d = await r.json();
+      if(!r.ok){
+        // fallback to admin premium toggle mapping
+        const isPremium = tier !== "free";
+        r = await fetch(`/api/web/admin/client/premium`, {method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`}, body: JSON.stringify({ownerid, premium: isPremium})});
+        d = await r.json();
+        if(!r.ok) throw new Error(d.detail||d.message||"Tier update failed");
+      }
+      showToast("success", d.message||`Tier → ${tier}`);
+      await loadClients(); await loadStats();
+    }catch(e:any){ showToast("error", e.message); } finally{ setToggling(null); }
+  };
+
   const toggleAdmin = async (ownerid:string, current:boolean)=>{
     if(!isOwner){ showToast("error","Only owner can toggle admin"); return; }
     setToggling(ownerid+"-admin");
@@ -476,8 +495,13 @@ export default function AdminPage() {
                         </div>
                       </div>
                       <div className="flex flex-col gap-1 shrink-0">
+                        <select value={c.plan_tier || (c.premium ? "developer" : "free")} onChange={(e)=> setTier(c.ownerid, e.target.value)} disabled={!!toggling} className="px-2 py-1.5 rounded-lg bg-[#0F0F11] border border-white/[0.08] text-xs font-medium">
+                          <option value="free">Tester (1 app, 30 users)</option>
+                          <option value="developer">Developer (8 apps, 10k)</option>
+                          <option value="enterprise">Seller (Unlimited)</option>
+                        </select>
                         <button disabled={toggling===c.ownerid+"-premium"} onClick={()=>{
-                          setConfirm({open:true, title: `${!c.premium ? "Grant":"Revoke"} Premium`, message: `${!c.premium ? "Grant":"Revoke"} premium for ${c.email || c.ownerid}? ${!c.premium ? "Unlimited apps/keys.":"Free: 1 app 50 keys."}`, onConfirm: ()=>togglePremium(c.ownerid, !!c.premium)});
+                          setConfirm({open:true, title: `${!c.premium ? "Grant":"Revoke"} Premium`, message: `${!c.premium ? "Grant":"Revoke"} premium for ${c.email || c.ownerid}? ${!c.premium ? "Unlimited apps/keys.":"Free: 1 app, 30 users."}`, onConfirm: ()=>togglePremium(c.ownerid, !!c.premium)});
                         }} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 border ${c.premium ? "bg-amber-500/10 hover:bg-amber-500/15 border-amber-500/20 text-amber-700 dark:text-amber-300" : "bg-[var(--glass)] hover:bg-[var(--bg-soft)] border-[var(--border)] text-[var(--text)]/70"}`}>
                           {toggling===c.ownerid+"-premium" ? <Loader2 size={12} className="animate-spin"/> : <Star size={12}/>} {c.premium ? "Revoke Premium" : "Make Premium"}
                         </button>
@@ -499,7 +523,7 @@ export default function AdminPage() {
                       </div>
                       <div className="p-2.5 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]">
                         <div className="text-[var(--text)]/40">Version • Limits</div>
-                        <div className="mt-1 font-mono">v{c.version} • {c.limits?.max_apps ?? "1"} apps • {c.limits?.max_keys_per_app ?? "50"} keys</div>
+                        <div className="mt-1 font-mono">v{c.version} • {c.limits?.max_apps ?? "1"} apps • {c.limits?.max_keys_per_app ?? "30"} users</div>
                       </div>
                     </div>
                     <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text)]/30">
@@ -683,7 +707,7 @@ export default function AdminPage() {
       </AnimatePresence>
 
       <div className="text-[11px] text-[var(--text)]/30 text-center">
-        Admin panel • Owner can manage via Discord <code className="px-1 py-0.5 rounded bg-[var(--glass)] border border-[var(--border)]">/admin-access ownerid true</code> or here • Premium toggles immediate • Glassmorphic • 2026 Project Raff
+        Admin panel • Owner can manage via Discord <code className="px-1 py-0.5 rounded bg-[var(--glass)] border border-[var(--border)]">/admin-access ownerid true</code> or here • Premium toggles immediate • Glassmorphic • 2026 - EllenAuth LLC. All Rights Reserved.
       </div>
     </div>
   );

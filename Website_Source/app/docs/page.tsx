@@ -99,7 +99,7 @@ export default function DocsPage() {
           </div>
           <div className="hidden lg:flex items-center gap-2 text-xs text-white/50">
             <a href="https://github.com/tilaksingha/RAFF_AUTH" target="_blank" className="p-2 rounded-lg hover:bg-white/5 border border-transparent hover:border-white/5"><Github size={16} /></a>
-            <a href="https://discord.gg/raff" target="_blank" className="p-2 rounded-lg hover:bg-white/5"><MessageCircle size={16} /></a>
+            <a href="https://discord.gg/e3zhyKnE24" target="_blank" className="p-2 rounded-lg hover:bg-white/5"><MessageCircle size={16} /></a>
           </div>
           <Link href="/dashboard" className="px-4 py-1.5 rounded-full bg-gradient-to-r from-brand to-[#7f0f28] text-xs font-semibold hover:brightness-110 shadow-md">Dashboard →</Link>
         </div>
@@ -378,8 +378,8 @@ export default function DocsPage() {
               </div>
 
               <div className="mt-10 pt-6 border-t border-white/5 flex items-center justify-between text-xs text-white/30">
-                <span>© 2026 Project Raff — ELLEN AUTH • Crimson • AMOLED</span>
-                <a href="https://discord.gg/raff" target="_blank" className="hover:text-white flex items-center gap-1">Support <ExternalLink size={10} /></a>
+                <span>© 2026 - EllenAuth LLC. All Rights Reserved. — ELLEN AUTH • Crimson • AMOLED</span>
+                <a href="https://dsc.gg/rafff" target="_blank" className="hover:text-white flex items-center gap-1">Support <ExternalLink size={10} /></a>
               </div>
             </motion.div>
           </div>

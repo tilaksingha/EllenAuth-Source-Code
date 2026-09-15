@@ -249,13 +249,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </div>
             </div>
             <div className="mt-3 flex gap-1.5">
-              <motion.a whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} href="https://discord.gg/raff" target="_blank" className="flex-1 h-7 rounded-[8px] bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.06] text-[11px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1"><ExternalLink size={11}/> Support</motion.a>
+              <motion.a whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} href="https://dsc.gg/rafff" target="_blank" className="flex-1 h-7 rounded-[8px] bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.06] text-[11px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1"><ExternalLink size={11}/> Support</motion.a>
               <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} onClick={()=>{ localStorage.clear(); window.location.href="/signin"; }} className="flex-1 h-7 rounded-[8px] bg-red-500/10 hover:bg-red-500/15 border border-red-500/15 text-[11px] font-medium text-[#FB7185] flex items-center justify-center gap-1"><LogOut size={11}/> Sign out</motion.button>
             </div>
           </motion.div>
         )}
         <div className="mt-3 px-1 text-[10.5px] leading-relaxed text-zinc-600 text-center font-mono tracking-wide">
-          © 2026 Project Raff — ELLEN AUTH
+          © 2026 - EllenAuth LLC. All Rights Reserved.
         </div>
       </div>
     </>

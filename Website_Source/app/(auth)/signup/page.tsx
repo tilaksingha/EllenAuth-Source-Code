@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Eye, EyeOff, Copy, Check, RefreshCw, Shield, AlertCircle, Sparkles, ChevronRight, Loader2, ArrowLeft, Github, Chrome, MessageCircle, Apple, Send } from "lucide-react";
 import Link from "next/link";
@@ -27,6 +27,12 @@ function genCode() {
 
 export default function Signup() {
   const { showToast: globalToast } = useToast();
+  useEffect(() => {
+    try {
+      const tok = localStorage.getItem("raff_token");
+      if (tok) window.location.href = "/dashboard";
+    } catch {}
+  }, []);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [email, setEmail] = useState("");
   const [password, setPass] = useState("");
@@ -473,9 +479,9 @@ export default function Signup() {
                     </button>
                   </div>
                   <p className="text-[11px] text-white/45 mt-3 leading-relaxed">
-                    You&apos;ll need this for <code className="px-1.5 py-0.5 rounded bg-white/10 text-white/80 font-mono text-[11px]">/connect username password code</code> in Discord
+                    You&apos;ll need this code in Discord: <code className="px-1.5 py-0.5 rounded bg-white/10 text-white/80 font-mono text-[11px]">/connect code:CODE</code> (10-min one-time code from Settings → Discord Linking)
                     <br className="hidden sm:block" />
-                    to link your web & Discord accounts.
+                    Secure linking — password never typed in Discord.
                   </p>
                 </div>
               </div>

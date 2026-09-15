@@ -96,16 +96,80 @@ async def mongo_delete_one(col: str, filt: dict):
     from api.mongo import get_mongo
     return await get_mongo()[col].delete_one(filt)
 
+# ---------- Tier Presets & Limits (per 2026-09-16 pricing image sync: Tester 1/30, Developer 8/10k, Seller Unlimited) ----------
+PLAN_TIER_PRESETS = {
+    "free": {
+        "tier": "free",
+        "name": "Tester",
+        "max_apps": 1,
+        "max_keys_per_app": 30,
+        "rate_limit_rpm": 60,
+        "features": {"vars": True, "blacklist": True, "pause": True, "webhooks": False, "audit": False},
+        "premium": False
+    },
+    "developer": {
+        "tier": "developer",
+        "name": "Developer",
+        "max_apps": 8,
+        "max_keys_per_app": 10000,
+        "rate_limit_rpm": 300,
+        "features": {"vars": True, "blacklist": True, "pause": True, "webhooks": True, "audit": True},
+        "premium": True
+    },
+    "enterprise": {
+        "tier": "enterprise",
+        "name": "Seller",
+        "max_apps": 9999,
+        "max_keys_per_app": 999999,
+        "rate_limit_rpm": 2000,
+        "features": {"vars": True, "blacklist": True, "pause": True, "webhooks": True, "audit": True},
+        "premium": True
+    },
+    # Aliases for image naming (Tester/Seller)
+    "tester": {
+        "tier": "free",
+        "name": "Tester",
+        "max_apps": 1,
+        "max_keys_per_app": 30,
+        "rate_limit_rpm": 60,
+        "features": {"vars": True, "blacklist": True, "pause": True, "webhooks": False, "audit": False},
+        "premium": False
+    },
+    "seller": {
+        "tier": "enterprise",
+        "name": "Seller",
+        "max_apps": 9999,
+        "max_keys_per_app": 999999,
+        "rate_limit_rpm": 2000,
+        "features": {"vars": True, "blacklist": True, "pause": True, "webhooks": True, "audit": True},
+        "premium": True
+    }
+}
+
+def get_tier_preset(tier: str) -> dict:
+    t = str(tier or "free").lower().strip()
+    return PLAN_TIER_PRESETS.get(t, PLAN_TIER_PRESETS["free"])
+
 # ---------- Client helpers ----------
 async def _ensure_client_fields(client: dict) -> dict:
-    # Backfill missing secret/version for old clients
+    # Backfill missing secret/version/plan_tier for old clients
     needs_update = {}
     if not client.get("secret"):
         needs_update["secret"] = generate_secret(64)
     if not client.get("version"):
         needs_update["version"] = "1.0"
+    if not client.get("plan_tier"):
+        needs_update["plan_tier"] = "developer" if client.get("premium") else "free"
+    if not client.get("limits") or not isinstance(client.get("limits"), dict):
+        preset = get_tier_preset(needs_update.get("plan_tier", client.get("plan_tier", "free")))
+        needs_update["limits"] = {
+            "max_apps": preset["max_apps"],
+            "max_keys_per_app": preset["max_keys_per_app"],
+            "rate_limit_rpm": preset["rate_limit_rpm"],
+            "features": preset["features"]
+        }
     if needs_update and settings.is_mongo:
-        await mongo_update_one("clients", {"discord_id": client["discord_id"]}, {"$set": needs_update})
+        await mongo_update_one("clients", {"_id": client["_id"]} if "_id" in client else {"discord_id": client["discord_id"]}, {"$set": needs_update})
         client.update(needs_update)
     return client
 
@@ -116,22 +180,9 @@ async def get_client_by_discord(discord_id: str) -> dict | None:
             return await _ensure_client_fields(c)
         return None
     else:
-        # SQLite fallback: use sqlalchemy clients table? But we haven't defined clients in SQLite.
-        # For fallback, store in memory dict via sqlite? For local dev without mongo, we can emulate clients via applications owner check?
-        # Simpler: For SQLite fallback, treat ownerid = discord_id (10 char padded) and premium = is_owner
-        # Return synthetic client
         if is_owner_discord(discord_id):
-            return {"discord_id": str(discord_id), "ownerid": str(discord_id).zfill(10)[-10:], "premium": True, "limits": {"max_apps": 999, "max_keys": 9999}}
-        # check if any application exists with that discord_owner_id -> return
-        from api.database import AsyncSessionLocal
-        from sqlalchemy import select
-        from api.models import Application
-        async with AsyncSessionLocal() as db:
-            res = await db.execute(select(Application).where(Application.owner_id == str(discord_id)))
-            app = res.scalars().first()
-            # fallback heuristic: if app exists, client exists
-            return None  # for SQLite, registration not needed; we will create via fallback logic later
-    return None
+            return {"discord_id": str(discord_id), "ownerid": str(discord_id).zfill(10)[-10:], "plan_tier": "enterprise", "premium": True, "limits": {"max_apps": 9999, "max_keys": 999999}}
+        return None
 
 async def get_client_by_ownerid(ownerid: str) -> dict | None:
     if settings.is_mongo:
@@ -142,16 +193,27 @@ async def get_client_by_ownerid(ownerid: str) -> dict | None:
     else:
         return None
 
-async def create_client(discord_id: str, ownerid: str | None = None, premium: bool = False) -> dict:
+async def create_client(discord_id: str, ownerid: str | None = None, premium: bool = False, plan_tier: str | None = None) -> dict:
     ownerid = ownerid or generate_ownerid()
+    if plan_tier:
+        tier_preset = get_tier_preset(plan_tier)
+    else:
+        tier_preset = get_tier_preset("developer" if premium else "free")
+
     # Client-level static credentials (per spec: client id, secret, version static & unique, changeable)
     doc = {
         "discord_id": str(discord_id),
         "ownerid": ownerid,  # client id
         "secret": generate_secret(64),  # client secret 64 hex
         "version": "1.0",  # client version default 1.0
-        "premium": premium,
-        "limits": {"max_apps": DEFAULT_MAX_APPS if not premium else 9999, "max_keys_per_app": DEFAULT_MAX_KEYS_PER_APP if not premium else 999999, "features": {"vars": True, "blacklist": True, "pause": True}},
+        "plan_tier": tier_preset["tier"],
+        "premium": tier_preset["premium"],
+        "limits": {
+            "max_apps": tier_preset["max_apps"],
+            "max_keys_per_app": tier_preset["max_keys_per_app"],
+            "rate_limit_rpm": tier_preset["rate_limit_rpm"],
+            "features": tier_preset["features"]
+        },
         "created_at": utcnow(),
         "apps_created": 0,
         "keys_created": 0,
@@ -163,12 +225,10 @@ async def create_client(discord_id: str, ownerid: str | None = None, premium: bo
             err = str(e).lower()
             if "duplicate" in err or "e11000" in err:
                 if "discord_id" in err:
-                    # Already registered (race), return existing
                     existing = await get_client_by_discord(discord_id)
                     if existing:
                         return existing
                 if "ownerid" in err:
-                    # Retry with new ownerid once
                     for _ in range(3):
                         new_oid = generate_ownerid()
                         if not await get_client_by_ownerid(new_oid):
@@ -184,14 +244,12 @@ async def create_client(discord_id: str, ownerid: str | None = None, premium: bo
                     raise
             else:
                 raise
-        # Ensure default subscription for new client
         try:
             await ensure_default_subscription(ownerid)
         except Exception:
             pass
         return doc
     else:
-        # For SQLite fallback, we don't persist clients; return synthetic
         return doc
 
 async def ensure_client(discord_id: str) -> dict:
@@ -203,20 +261,67 @@ async def ensure_client(discord_id: str) -> dict:
         except Exception:
             pass
         return c
-    # Check if is owner -> premium
     premium = is_owner_discord(discord_id)
-    # generate unique ownerid
+    tier = "enterprise" if premium else "free"
     for _ in range(5):
         oid = generate_ownerid()
         if not await get_client_by_ownerid(oid):
-            return await create_client(discord_id, oid, premium)
+            return await create_client(discord_id, oid, premium, plan_tier=tier)
     raise RuntimeError("Failed to generate ownerid")
 
 async def set_client_premium(discord_id: str, premium: bool) -> bool:
     if settings.is_mongo:
-        res = await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": {"premium": premium, "limits.max_apps": 9999 if premium else DEFAULT_MAX_APPS, "limits.max_keys_per_app": 999999 if premium else DEFAULT_MAX_KEYS_PER_APP}})
-        return res.modified_count > 0
+        tier = "developer" if premium else "free"
+        preset = get_tier_preset(tier)
+        res = await mongo_update_one(
+            "clients",
+            {"$or": [{"discord_id": str(discord_id)}, {"ownerid": str(discord_id)}]},
+            {"$set": {
+                "premium": premium,
+                "plan_tier": tier,
+                "limits.max_apps": preset["max_apps"],
+                "limits.max_keys_per_app": preset["max_keys_per_app"],
+                "limits.rate_limit_rpm": preset["rate_limit_rpm"],
+                "limits.features": preset["features"]
+            }}
+        )
+        return res.modified_count > 0 or res.matched_count > 0
     return False
+
+async def set_client_tier(ident: str, tier: str, custom_limits: dict | None = None) -> tuple[bool, str]:
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        m = get_mongo()
+        s_ident = str(ident).strip()
+        client = await m.clients.find_one({"$or": [{"ownerid": s_ident}, {"discord_id": s_ident}, {"email": s_ident.lower()}]})
+        if not client:
+            return False, f"Client `{ident}` not found"
+        
+        tier_key = str(tier).lower().strip()
+        preset = get_tier_preset(tier_key)
+        limits = {
+            "max_apps": preset["max_apps"],
+            "max_keys_per_app": preset["max_keys_per_app"],
+            "rate_limit_rpm": preset["rate_limit_rpm"],
+            "features": preset["features"]
+        }
+        if custom_limits and isinstance(custom_limits, dict):
+            for k, v in custom_limits.items():
+                if k == "features" and isinstance(v, dict):
+                    limits["features"].update(v)
+                else:
+                    limits[k] = v
+        
+        await m.clients.update_one(
+            {"_id": client["_id"]},
+            {"$set": {
+                "plan_tier": preset["tier"],
+                "premium": preset["premium"],
+                "limits": limits
+            }}
+        )
+        return True, f"Tier updated to '{preset['tier']}' for {client.get('ownerid')}"
+    return False, "Mongo required"
 
 # ---------- Admin helpers ----------
 async def get_client_admin(ownerid_or_discord: str) -> bool:

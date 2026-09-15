@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from config import settings
 from api.helpers import (
     generate_ownerid, ensure_client, get_client_by_discord, get_client_by_ownerid,
-    is_owner_discord, set_client_premium, set_client_limits,
+    is_owner_discord, set_client_premium, set_client_limits, set_client_tier,
     update_client_id, update_client_secret, update_client_version
 )
 from api.mongo import init_mongo
@@ -291,9 +291,8 @@ class ClientsCog(commands.Cog):
     async def register(self, interaction: discord.Interaction):
         # Disabled: instruct to use website signup — Task 8: recommend one-time code flow
         e = brand_embed("Registration Disabled", "Please sign up via website at **https://yourdomain.com/signup** and then link your Discord.")
-        e.add_field(name="Recommended (secure)", value="1) Go to `https://yourdomain.com/signup` → create account\n2) In Dashboard → Settings → **Discord Linking** → **Generate Code** (10min single-use)\n3) In Discord run `/connect code:<code>` (password never typed in DM)\n4) Then use `/details`, `/app-create`, etc.", inline=False)
-        e.add_field(name="Legacy (still works)", value="Alternatively: `/connect email:you@example.com password:yourpass security_code:yourcode` — but typing password in Discord DM is discouraged (Discord logs DMs, visible in history). Prefer the one-time code.", inline=False)
-        e.add_field(name="Already have an account?", value="Generate a code on website Settings → Discord Linking, then `/connect code:<code>` in Discord, or legacy `/connect email:.. password:.. security_code:..`.", inline=False)
+        e.add_field(name="How to Link (secure, 10-min one-time code)", value="1) Go to `https://yourdomain.com/signup` → create account\n2) In Dashboard → Settings → **Discord Linking** → **Generate Code** (10min single-use)\n3) In Discord run `/connect code:<code>` — password never typed in Discord (privacy-safe)\n4) Then use `/details`, `/app-create`, etc.", inline=False)
+        e.add_field(name="Already have an account?", value="Generate a one-time code on website Settings → Discord Linking, then `/connect code:<code>` in Discord. Code expires in 10 minutes, single-use, tied to your ownerid.", inline=False)
         e.set_footer(text="ELLEN AUTH • Website signup required • Discord management via /connect, /disconnect")
         try:
             await interaction.response.send_message(embed=e, ephemeral=True)
@@ -472,9 +471,10 @@ class ClientsCog(commands.Cog):
         e.add_field(name="ownerid — FULL", value=f"```{c['ownerid']}```", inline=False)
         e.add_field(name="secret (64) — FULL", value=f"```{c.get('secret','?')}```", inline=False)
         e.add_field(name="version — FULL", value=f"```{c.get('version','1.0')}```", inline=False)
+        e.add_field(name="plan_tier", value=f"`{c.get('plan_tier', 'enterprise' if c.get('premium') else 'free')}`", inline=True)
         e.add_field(name="premium", value=f"`{c.get('premium')}`", inline=True)
         e.add_field(name="Discord", value=f"<@{c['discord_id']}> `ID` `{c['discord_id']}`", inline=True)
-        e.add_field(name="limits — FULL", value=f"`max_apps` `{c.get('limits',{}).get('max_apps')}` • `max_keys` `{c.get('limits',{}).get('max_keys_per_app')}` • `features` `{c.get('limits',{}).get('features')}`", inline=False)
+        e.add_field(name="limits — FULL", value=f"`max_apps` `{c.get('limits',{}).get('max_apps')}` • `max_keys` `{c.get('limits',{}).get('max_keys_per_app')}` • `rpm` `{c.get('limits',{}).get('rate_limit_rpm', 60)}`", inline=False)
         if c.get("created_at"):
             try: e.add_field(name="Created", value=f"<t:{int(c['created_at'].timestamp())}:F>", inline=True)
             except: e.add_field(name="Created", value=str(c["created_at"]), inline=True)
@@ -482,9 +482,36 @@ class ClientsCog(commands.Cog):
         await interaction.followup.send(embed=e, ephemeral=True)
         await log_owner("Client Info", str(interaction.user.id), user, f"viewed {c['discord_id']}")
 
+    @app_commands.command(name="client-set-tier", description="Owner: set plan tier (Tester/Developer/Seller)")
+    @app_commands.describe(user="Discord ID / ownerid / @mention", tier="Tester / Developer / Seller")
+    @app_commands.choices(tier=[
+        app_commands.Choice(name="Tester (Free - 1 app, 30 users)", value="free"),
+        app_commands.Choice(name="Developer ($2.99/mo - 8 apps, 10k users)", value="developer"),
+        app_commands.Choice(name="Seller ($4.99/mo - Unlimited)", value="enterprise"),
+    ])
+    async def client_set_tier(self, interaction: discord.Interaction, user: str, tier: str):
+        await interaction.response.defer(ephemeral=True)
+        if not is_owner_discord(str(interaction.user.id)):
+            await interaction.followup.send(embed=error_embed("Owner only", ""), ephemeral=True)
+            return
+        await init_mongo()
+        c = await get_client_by_discord(user) or await get_client_by_ownerid(user)
+        if not c and user.startswith("<@"):
+            did = "".join(filter(str.isdigit, user))
+            c = await get_client_by_discord(did)
+        if not c:
+            await interaction.followup.send(embed=error_embed("Not found", f"`{user}`"), ephemeral=True)
+            return
+        ok, msg = await set_client_tier(c["ownerid"], tier)
+        if ok:
+            await interaction.followup.send(embed=success_embed("Tier Updated", f"<@{c['discord_id']}> tier → `{tier}`\n{msg}"), ephemeral=True)
+            await log_owner("Set Tier", str(interaction.user.id), user, f"tier `{tier}` for {c['discord_id']}")
+        else:
+            await interaction.followup.send(embed=error_embed("Failed", msg), ephemeral=True)
+
     @app_commands.command(name="client-set-premium", description="Owner: set premium true/false for client")
     @app_commands.describe(user="Discord ID / ownerid / @mention", premium="true/false")
-    @app_commands.choices(premium=[app_commands.Choice(name="true (unlimited)", value="true"), app_commands.Choice(name="false (1 app 50 keys)", value="false")])
+    @app_commands.choices(premium=[app_commands.Choice(name="true (Unlimited)", value="true"), app_commands.Choice(name="false (Tester: 1 app 30 users)", value="false")])
     async def client_set_premium(self, interaction: discord.Interaction, user: str, premium: str):
         await interaction.response.defer(ephemeral=True)
         if not is_owner_discord(str(interaction.user.id)):

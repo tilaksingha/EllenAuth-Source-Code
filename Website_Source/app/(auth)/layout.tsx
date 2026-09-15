@@ -40,8 +40,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="w-full max-w-[440px]">{children}</div>
 
         <p className="text-center text-[11px] tracking-wide text-zinc-600 mt-6">
-          Protected by RAFF AUTH • <a href="https://discord.gg/raff" className="hover:text-zinc-400 transition">Support</a> • <span className="font-mono">Crimson #BE123C</span>
+          Protected by RAFF AUTH • <a href="https://dsc.gg/rafff" className="hover:text-zinc-400 transition">Support</a> • <span className="font-mono">Crimson #BE123C</span>
         </p>
+        <p className="text-center text-[10px] tracking-wide text-zinc-700 mt-2">© 2026 - EllenAuth LLC. All Rights Reserved.</p>
       </div>
     </div>
   );

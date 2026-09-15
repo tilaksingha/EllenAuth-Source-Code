@@ -392,7 +392,7 @@ export default function Overview() {
               ))}
             </motion.div>
             <div className="relative mt-4 flex items-center gap-2">
-              <motion.a whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} href="https://discord.gg/raff" target="_blank" className="h-8 px-3 rounded-full bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.06] text-[12px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5"><ExternalLink size={12}/> Support</motion.a>
+              <motion.a whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} href="https://dsc.gg/rafff" target="_blank" className="h-8 px-3 rounded-full bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.06] text-[12px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5"><ExternalLink size={12}/> Support</motion.a>
               <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
                 <Link href="/dashboard/apps" className="h-8 px-3 rounded-full bg-red-500/10 hover:bg-red-500/15 border border-red-500/15 text-[12px] font-medium text-[#FB7185] flex items-center gap-1.5 shadow-[0_0_12px_rgba(220,38,38,0.12)]">Explore <ArrowRight size={12}/></Link>
               </motion.div>

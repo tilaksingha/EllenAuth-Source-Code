@@ -95,7 +95,7 @@ export function OriginError({
       {/* Discord button + Retry */}
       <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
         <a
-          href="https://discord.gg/raff"
+          href="https://dsc.gg/rafff"
           target="_blank"
           rel="noopener noreferrer"
           className="px-7 py-2.5 rounded-md bg-[#1a1a1a] hover:bg-[#232323] border border-white/10 text-white text-sm font-medium transition shadow-md min-w-[120px] text-center"

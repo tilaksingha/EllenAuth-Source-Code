@@ -3,6 +3,7 @@ import "./globals.css";
 import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { ThemeProvider } from "../components/ThemeProvider";
 import { ToastProvider } from "../components/Toast";
+import CookieConsent from "../components/CookieConsent";
 
 // Display heading font — geometric-modern with character for "Welcome back" etc.
 const display = Space_Grotesk({ subsets: ["latin"], variable: "--font-display", display: "swap", weight: ["400","500","600","700"] });
@@ -26,7 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased min-h-screen bg-[var(--bg)] text-[var(--text)] selection:bg-brand/30 selection:text-white" style={{ fontFamily: "var(--font-sans), system-ui, -apple-system, sans-serif", fontFeatureSettings: '"rlig" 1, "calt" 1, "ss01" 1, "kern" 1', textRendering: "optimizeLegibility" }}>
         <ThemeProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>{children}<CookieConsent /></ToastProvider>
         </ThemeProvider>
       </body>
     </html>

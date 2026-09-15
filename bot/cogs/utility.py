@@ -61,7 +61,7 @@ class UtilityCog(commands.Cog):
         from api.helpers import is_owner_discord
         is_owner = is_owner_discord(str(interaction.user.id))
         # Owner-only command names (don't advertise to non-owners)
-        owner_only = {"client-list","client-info","client-set-premium","client-set-limits","premiumlist","serverlist","admin","owner","client-admin","admin-access"}
+        owner_only = {"client-list","client-info","client-set-tier","client-set-premium","client-set-limits","premiumlist","serverlist","admin","owner","client-admin","admin-access"}
         # Also check is_admin? But spec says don't list owner-only for non-owners at all
         # Filter tree for non-owners
         if not is_owner:
@@ -89,7 +89,7 @@ class UtilityCog(commands.Cog):
                 desc = (c.description or "")[:70]
                 if n == "connect":
                     if "code" not in desc.lower():
-                        desc = desc + " — use code:<code> (10-min Recommended) or legacy email/password (deprecated)"
+                        desc = desc + " — one-time code from website Settings → Discord Linking (10-min, single-use)"
                     lines.append(f"`/{c.name}` — {desc}")
                 else:
                     lines.append(f"`/{c.name}` — {desc}")

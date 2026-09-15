@@ -1,7 +1,7 @@
 """
 Project Raff — ELLEN AUTH — Connect Cog (website ↔ Discord linking)
-Website signup creates clients with email/password/security_code; Discord /connect links discord_id to that ownerid.
-Consolidated: /connect now optionally accepts code OR legacy email/password/security_code (single command, Bug 2).
+Website signup creates clients with email/password; Discord /connect links discord_id via one-time 10-min code.
+Single-parameter: /connect code:<code> — generated from website Settings → Discord Linking (secure, single-use).
 """
 import discord
 from discord import app_commands
@@ -30,18 +30,7 @@ def _check_rate_limit(discord_id: str) -> tuple[bool, str]:
 def _record_attempt(discord_id: str):
     _connect_attempts.setdefault(discord_id, []).append(datetime.now(timezone.utc))
 
-# Legacy stricter limit: 3 per hour for deprecated email/password flow
-_legacy_attempts: dict[str, list[datetime]] = {}
-def _check_legacy_rate_limit(discord_id: str) -> tuple[bool, str]:
-    now = datetime.now(timezone.utc)
-    lst = _legacy_attempts.get(discord_id, [])
-    lst = [t for t in lst if (now - t).total_seconds() < 3600]
-    _legacy_attempts[discord_id] = lst
-    if len(lst) >= 3:
-        return False, "Legacy /connect is rate-limited to 3 per hour (deprecated). Please use `/connect code:<code>` instead (generate code from website Settings → Discord Linking)."
-    return True, ""
-def _record_legacy(discord_id: str):
-    _legacy_attempts.setdefault(discord_id, []).append(datetime.now(timezone.utc))
+
 
 class DisconnectView(discord.ui.View):
     def __init__(self, user_id: str, client_doc: dict):
@@ -115,14 +104,11 @@ class DisconnectView(discord.ui.View):
 class ConnectCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    @app_commands.command(name="connect", description="Link your Discord to website account (code or legacy email/password)")
+    @app_commands.command(name="connect", description="Link your Discord to your website account using a 10-minute link code")
     @app_commands.describe(
-        code="One-time linking code from website (8 chars, e.g. AB12CD34) — recommended",
-        email="Website email (legacy, deprecated — use code instead)",
-        password="Website password (legacy, deprecated)",
-        security_code="Security code you set on website (legacy, deprecated)"
+        code="One-time linking code from website Settings → Discord Linking (e.g. AB12CD34)"
     )
-    async def connect(self, interaction: discord.Interaction, code: str | None = None, email: str | None = None, password: str | None = None, security_code: str | None = None):
+    async def connect(self, interaction: discord.Interaction, code: str):
         await interaction.response.defer(ephemeral=True)
         await init_mongo()
         discord_id = str(interaction.user.id)
@@ -133,128 +119,56 @@ class ConnectCog(commands.Cog):
             return
         _record_attempt(discord_id)
 
-        # --- Branch 1: code flow (recommended) ---
-        if code and code.strip():
-            try:
-                from api.mongo import get_mongo
-                m = get_mongo()
-                c = code.strip().upper()
-                if not _re.match(r"^[A-Z0-9]{6,12}$", c):
-                    await interaction.followup.send(embed=error_embed("Invalid code", "Code must be 6-12 chars A-Z0-9 (generated via website Settings → Discord Linking → Generate Code, valid 10 minutes, single-use)"), ephemeral=True)
-                    return
-                doc = await m.link_codes.find_one({"code": c})
-                if not doc:
-                    await interaction.followup.send(embed=error_embed("Invalid code", "Code not found. Generate a fresh one on website Settings → Discord Linking (expires after 10min, single-use)."), ephemeral=True)
-                    return
-                if doc.get("used"):
-                    await interaction.followup.send(embed=error_embed("Already used", "Code already used. Generate a new one on website."), ephemeral=True)
-                    return
-                exp = doc.get("expires_at")
-                if exp and exp.tzinfo is None:
-                    exp = exp.replace(tzinfo=timezone.utc)
-                if exp and exp < datetime.now(timezone.utc):
-                    await interaction.followup.send(embed=error_embed("Expired", "Code expired (10min). Generate a new one on website Settings → Discord Linking."), ephemeral=True)
-                    return
-                client = await m.clients.find_one({"ownerid": doc["ownerid"]})
-                if not client:
-                    await interaction.followup.send(embed=error_embed("Not found", "Account for code not found (ownerid mismatch)."), ephemeral=True)
-                    return
-                if client.get("discord_id") and client["discord_id"] != discord_id:
-                    await interaction.followup.send(embed=error_embed("Already linked", f"Account already linked to <@{client['discord_id']}> — owner must `/disconnect` first (prevents takeover)."), ephemeral=True)
-                    return
-                existing_discord = await m.clients.find_one({"discord_id": discord_id})
-                if existing_discord and existing_discord["_id"] != client["_id"]:
-                    await interaction.followup.send(embed=error_embed("Discord already linked", f"This Discord already linked to {existing_discord.get('email')} (`{existing_discord.get('ownerid')}`). Use a different Discord or disconnect first."), ephemeral=True)
-                    return
-                await m.clients.update_one({"_id": client["_id"]}, {"$set": {"discord_id": discord_id, "linked_at": datetime.now(timezone.utc)}})
-                await m.link_codes.update_one({"code": c}, {"$set": {"used": True, "used_by": discord_id, "used_at": datetime.now(timezone.utc)}})
-                try: await m.link_codes.delete_one({"code": c})
-                except: pass
-                e = success_embed("Linked via Code ✓", f"Discord <@{interaction.user.id}> linked to **{client['email']}**\n`ownerid` `{client['ownerid']}` via one-time code `{c}`\n_Secure flow — password never typed in Discord DM._")
-                await interaction.followup.send(embed=e, ephemeral=True)
-                clog_success(f"Connect code {c} -> discord {interaction.user.id} ownerid {client['ownerid']}")
-                try:
-                    from common.webhook import log_client
-                    await log_client("Connect (code)", discord_id, f"linked {client['email']} ownerid {client['ownerid']} via one-time code {c}")
-                except: pass
-            except Exception as ex:
-                import traceback; traceback.print_exc()
-                try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:120]), ephemeral=True)
-                except: pass
-                clog_warn(f"Connect code failed {code}: {ex}")
-            return
-
-        # --- Branch 2: legacy email/password/security_code flow (deprecated) ---
-        if email and password and security_code:
-            # Tightened rate limit for legacy
-            ok2, msg2 = _check_legacy_rate_limit(discord_id)
-            if not ok2:
-                await interaction.followup.send(embed=error_embed("Rate limited (legacy)", msg2), ephemeral=True)
+        try:
+            from api.mongo import get_mongo
+            m = get_mongo()
+            c = code.strip().upper()
+            if not _re.match(r"^[A-Z0-9]{6,12}$", c):
+                await interaction.followup.send(embed=error_embed("Invalid code", "Code must be 6-12 chars A-Z0-9 (generated via website Settings → Discord Linking → Generate Code, valid 10 minutes, single-use)"), ephemeral=True)
                 return
-            _record_legacy(discord_id)
-            # Strip
-            email = email.strip()
-            password = password.strip()
-            security_code = security_code.strip()
-            # Validate not empty
-            if not email or not password or not security_code:
-                await interaction.followup.send(embed=error_embed("Missing fields", "Legacy requires `email`, `password`, and `security_code` all provided. Recommended: use `/connect code:<code>` instead (generate from website Settings → Discord Linking)."), ephemeral=True)
+            doc = await m.link_codes.find_one({"code": c})
+            if not doc:
+                await interaction.followup.send(embed=error_embed("Invalid code", "Code not found. Generate a fresh one on website Settings → Discord Linking (expires after 10min, single-use)."), ephemeral=True)
                 return
+            if doc.get("used"):
+                await interaction.followup.send(embed=error_embed("Already used", "Code already used. Generate a new one on website."), ephemeral=True)
+                return
+            exp = doc.get("expires_at")
+            if exp and exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp and exp < datetime.now(timezone.utc):
+                await interaction.followup.send(embed=error_embed("Expired", "Code expired (10min). Generate a new one on website Settings → Discord Linking."), ephemeral=True)
+                return
+            client = await m.clients.find_one({"ownerid": doc["ownerid"]})
+            if not client:
+                await interaction.followup.send(embed=error_embed("Not found", "Account for code not found (ownerid mismatch)."), ephemeral=True)
+                return
+            if client.get("is_demo") or client.get("block_discord"):
+                await interaction.followup.send(embed=error_embed("Demo account", "Demo accounts (free-trial) cannot link to Discord — they are wiped every 7 days."), ephemeral=True)
+                return
+            if client.get("discord_id") and client["discord_id"] != discord_id:
+                await interaction.followup.send(embed=error_embed("Already linked", f"Account already linked to <@{client['discord_id']}> — owner must `/disconnect` first (prevents takeover)."), ephemeral=True)
+                return
+            existing_discord = await m.clients.find_one({"discord_id": discord_id})
+            if existing_discord and existing_discord["_id"] != client["_id"]:
+                await interaction.followup.send(embed=error_embed("Discord already linked", f"This Discord already linked to {existing_discord.get('email')} (`{existing_discord.get('ownerid')}`). Use a different Discord or disconnect first."), ephemeral=True)
+                return
+            await m.clients.update_one({"_id": client["_id"]}, {"$set": {"discord_id": discord_id, "linked_at": datetime.now(timezone.utc)}})
+            await m.link_codes.update_one({"code": c}, {"$set": {"used": True, "used_by": discord_id, "used_at": datetime.now(timezone.utc)}})
+            try: await m.link_codes.delete_one({"code": c})
+            except: pass
+            e = success_embed("Linked via Code ✓", f"Discord <@{interaction.user.id}> linked to **{client['email']}**\n`ownerid` `{client['ownerid']}` via one-time code `{c}`\n_Secure flow — password never typed in Discord DM._")
+            await interaction.followup.send(embed=e, ephemeral=True)
+            clog_success(f"Connect code {c} -> discord {interaction.user.id} ownerid {client['ownerid']}")
             try:
-                from api.mongo import get_mongo
-                from common.crypto import verify_password
-                import re
-                m = get_mongo()
-                # username can be email
-                em = email.lower() if "@" in email else None
-                query = {"email": em} if em else {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}
-                client = await m.clients.find_one(query)
-                if not client:
-                    await interaction.followup.send(embed=error_embed("Not found", "Web account not found. Sign up on website first. Prefer `/connect code:<code>` (secure)."), ephemeral=True)
-                    return
-                if not verify_password(password, client.get("password_hash","")):
-                    await interaction.followup.send(embed=error_embed("Invalid", "Invalid password"), ephemeral=True)
-                    return
-                if not verify_password(security_code, client.get("security_code_hash","")):
-                    await interaction.followup.send(embed=error_embed("Invalid", "Invalid security code"), ephemeral=True)
-                    return
-                if client.get("discord_id") and client["discord_id"] != discord_id:
-                    await interaction.followup.send(embed=error_embed("Already linked", f"Already linked to <@{client['discord_id']}>"), ephemeral=True)
-                    return
-                existing_discord = await m.clients.find_one({"discord_id": discord_id})
-                if existing_discord and existing_discord["_id"] != client["_id"]:
-                    await interaction.followup.send(embed=error_embed("Discord already linked", f"This Discord is already linked to **{existing_discord.get('email','another account')}** (`ownerid` `{existing_discord.get('ownerid')}`). Use a different Discord or contact support to merge."), ephemeral=True)
-                    return
-                try:
-                    await m.clients.update_one({"_id": client["_id"]}, {"$set": {"discord_id": discord_id, "linked_at": datetime.now(timezone.utc)}})
-                except Exception as ue:
-                    err = str(ue).lower()
-                    if "duplicate" in err or "e11000" in err:
-                        await interaction.followup.send(embed=error_embed("Link failed", "This Discord is already linked to another account (duplicate). If you previously used /register, that account is separate — contact support to merge or use a different Discord."), ephemeral=True)
-                        return
-                    raise
-                e = success_embed("Linked ✓ (legacy — deprecated)", f"Discord <@{interaction.user.id}> linked to **{client['email']}**\n`ownerid` `{client['ownerid']}`")
-                e.add_field(name="⚠️ Deprecated", value="You used legacy `email/password/security_code` in Discord DM (Discord logs DMs). **Please use `/connect code:<code>` next time** — generate a one-time 10-min code from website **Settings → Discord Linking → Generate Code** (secure, password never typed in Discord). This legacy method is rate-limited to 3/hour and will be removed.", inline=False)
-                await interaction.followup.send(embed=e, ephemeral=True)
-                clog_success(f"Connect legacy {email} -> discord {interaction.user.id} ownerid {client['ownerid']} (deprecated)")
-                try:
-                    from common.webhook import log_client
-                    await log_client("Connect (legacy deprecated)", discord_id, f"linked {client['email']} ownerid {client['ownerid']} via legacy email/password (deprecated)")
-                except: pass
-            except Exception as ex:
-                import traceback; traceback.print_exc()
-                try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:120]), ephemeral=True)
-                except: pass
-                clog_warn(f"Connect legacy failed {email}: {ex}")
-            return
-
-        # --- Branch 3: neither code nor legacy provided -> usage help ---
-        e = brand_embed("How to Link — `/connect`", "Link your Discord to your website account. **Recommended: one-time code (secure)** — no password typed in Discord.")
-        e.add_field(name="✅ Recommended", value="1) Go to website → **Settings → Discord Linking → Generate One-time Code** (10-min, single-use, tied to your account)\n2) In Discord run `/connect code:AB12CD34` (paste your code)\n3) Done — then use `/details`, `/app-create`, etc.", inline=False)
-        e.add_field(name="⚠️ Legacy (deprecated, rate-limited)", value="`/connect email:you@example.com password:yourpass security_code:yourcode`\nStill works but **rate-limited to 3/hour** and discouraged (password in DM is logged by Discord, visible in history). Please prefer the code method.", inline=False)
-        e.set_footer(text="ELLEN AUTH • /connect code:<code> recommended • 10min expiry • single-use")
-        await interaction.followup.send(embed=e, ephemeral=True)
-        clog_info(f"Connect help shown to {discord_id}")
+                from common.webhook import log_client
+                await log_client("Connect (code)", discord_id, f"linked {client['email']} ownerid {client['ownerid']} via one-time code {c}")
+            except: pass
+        except Exception as ex:
+            import traceback; traceback.print_exc()
+            try: await interaction.followup.send(embed=error_embed("Error", str(ex)[:120]), ephemeral=True)
+            except: pass
+            clog_warn(f"Connect code failed {code}: {ex}")
 
     @app_commands.command(name="disconnect", description="Unlink your Discord from the connected website account (with confirmation)")
     async def disconnect(self, interaction: discord.Interaction):

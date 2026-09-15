@@ -59,6 +59,8 @@ class VerifyReq(BaseModel):
 async def discord_link_code_generate(request: Request):
     token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
     client = await _get_client_by_token(token)
+    if client.get("is_demo") or client.get("block_discord"):
+        raise HTTPException(status_code=403, detail="Demo accounts cannot link to Discord")
     m = get_mongo()
     # rate-limit 3 per 10min
     try:
@@ -104,6 +106,8 @@ async def discord_link_code_verify(payload: VerifyReq):
     client = await m.clients.find_one({"ownerid": doc["ownerid"]})
     if not client:
         raise HTTPException(status_code=404, detail="invalid_code")
+    if client.get("is_demo") or client.get("block_discord"):
+        raise HTTPException(status_code=403, detail="Demo accounts cannot link to Discord")
     if client.get("discord_id") and client["discord_id"] != payload.discord_id:
         raise HTTPException(status_code=409, detail="discord_id_already_linked_elsewhere")
     existing = await m.clients.find_one({"discord_id": payload.discord_id})

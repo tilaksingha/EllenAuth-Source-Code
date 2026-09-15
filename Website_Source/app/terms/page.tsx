@@ -165,7 +165,7 @@ export default function TermsPage() {
               </div>
             </div>
           </div>
-          <p className="text-center text-[11px] text-zinc-600 mt-6">© 2026 Project Raff — ELLEN AUTH • <Link href="/privacy" className="hover:text-zinc-400">Privacy</Link> • <span className="text-zinc-500">Terms</span></p>
+          <p className="text-center text-[11px] text-zinc-600 mt-6">© 2026 - EllenAuth LLC. All Rights Reserved. — ELLEN AUTH • <Link href="/privacy" className="hover:text-zinc-400">Privacy</Link> • <span className="text-zinc-500">Terms</span></p>
         </article>
 
         {/* Right meta */}
@@ -181,7 +181,7 @@ export default function TermsPage() {
           <div className="rounded-[14px] bg-[#BE123C]/10 border border-[#BE123C]/15 p-4">
             <div className="text-[12px] font-semibold text-zinc-100 flex items-center gap-1.5"><Sparkles size={12} className="text-[#FB7185]" /> Need help?</div>
             <p className="text-[12px] leading-5 text-zinc-500 mt-1">Questions about these terms? Reach us on Discord or via your dashboard.</p>
-            <a href="https://discord.gg/raff" target="_blank" className="mt-3 inline-flex h-7 px-3 rounded-full bg-[#BE123C] hover:bg-[#9F1239] text-white text-[12px] font-medium items-center">Support</a>
+            <a href="https://dsc.gg/rafff" target="_blank" className="mt-3 inline-flex h-7 px-3 rounded-full bg-[#BE123C] hover:bg-[#9F1239] text-white text-[12px] font-medium items-center">Support</a>
           </div>
         </aside>
       </div>

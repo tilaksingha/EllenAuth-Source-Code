@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Eye, EyeOff, AlertCircle, Loader2, ArrowRight, Chrome, Github, MessageCircle, Apple, Send } from "lucide-react";
@@ -8,6 +8,12 @@ import { ConfirmModal } from "../../../components/ConfirmModal";
 
 export default function Signin() {
   const { showToast: globalToast } = useToast();
+  useEffect(() => {
+    try {
+      const tok = localStorage.getItem("raff_token");
+      if (tok) window.location.href = "/dashboard";
+    } catch {}
+  }, []);
   const [email, setEmail] = useState("");
   const [password, setPass] = useState("");
   const [show, setShow] = useState(false);
@@ -130,9 +136,9 @@ export default function Signin() {
           <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}>
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-medium tracking-wide text-white/55 uppercase">Password</label>
-              <button onClick={() => setConfirmOpen(true)} className="text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD] transition">
+              <Link href="/forgot" className="text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD] transition">
                 Forgot your password?
-              </button>
+              </Link>
             </div>
             <div className="relative mt-1.5 group">
               <input

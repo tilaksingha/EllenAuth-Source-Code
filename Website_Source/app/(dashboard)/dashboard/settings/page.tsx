@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Sliders, Copy, Check, Eye, EyeOff, Unlink, Shield, AlertCircle, Loader2, RefreshCw, Save, Trash2 } from "lucide-react";
+import QRCodeDisplay from "../../../../components/QRCodeDisplay";
 import { useToast } from "../../../../components/Toast";
 import { ConfirmModal } from "../../../../components/ConfirmModal";
 
@@ -279,7 +280,7 @@ export default function SettingsPage() {
               {me.discord_linked && <button onClick={()=>setConfirmOpen(true)} disabled={saving === "disconnect"} className="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/15 border border-red-500/20 text-xs text-red-600 dark:text-red-300 flex items-center gap-1">{saving === "disconnect" ? <Loader2 size={12} className="animate-spin" /> : <Unlink size={12} />} Disconnect</button>}
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]"><div className="text-[var(--text)]/40">Premium</div><div className="mt-1 font-semibold">{me.premium ? "Yes" : "No"} • 1 app / 50 keys {me.premium ? "(unlimited)" : ""}</div></div>
+              <div className="p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]"><div className="text-[var(--text)]/40">Tier</div><div className="mt-1 font-semibold">{me.plan_tier ? me.plan_tier : (me.premium ? "Seller" : "Tester")} • {me.limits?.max_apps ?? 1} apps / {me.limits?.max_keys_per_app ?? 30} users {me.premium ? "(premium)" : ""}</div></div>
               <div className="p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]"><div className="text-[var(--text)]/40">Created</div><div className="mt-1">Via {me.discord_linked ? "Discord/web" : "Web"}</div></div>
             </div>
           </div>
@@ -299,7 +300,7 @@ export default function SettingsPage() {
           </div>
         ) : (
           <>
-            <p className="text-xs text-[var(--text)]/60">Secure linking without typing password in Discord DM (which Discord logs). Generate a single-use code valid for 10 minutes, then run <code className="px-1 py-0.5 rounded bg-[var(--bg-soft)] border border-[var(--border)]">/connect code:CODE</code> in Discord. Legacy <code className="px-1 py-0.5 rounded bg-[var(--bg-soft)] border border-[var(--border)]">/connect email:.. password:.. security_code:..</code> still works but is deprecated and rate-limited to 3/hour.</p>
+            <p className="text-xs text-[var(--text)]/60">Secure linking — generate a single-use code valid for 10 minutes, then run <code className="px-1 py-0.5 rounded bg-[var(--bg-soft)] border border-[var(--border)]">/connect code:CODE</code> in Discord. No password typing in DMs (Discord logs DMs). One-time code is tied to your ownerid and expires after use.</p>
             <div className="flex flex-wrap gap-2 items-center">
               <button onClick={generateLinkCode} disabled={linkGenerating} className="px-4 py-2 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold flex items-center gap-2 disabled:opacity-40">{linkGenerating ? <Loader2 size={12} className="animate-spin"/> : <RefreshCw size={12}/>} Generate One-time Code</button>
               {linkCode && (
@@ -390,16 +391,18 @@ export default function SettingsPage() {
                   ) : (
                     <div className="space-y-3">
                       <div className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.06]">
-                        <div className="text-[11px] text-zinc-500">Scan with authenticator app (Google Authenticator, Authy, 1Password)</div>
-                        <div className="mt-2 p-3 bg-white rounded-xl flex items-center justify-center">
-                          {/* QR placeholder — otpauth URL */}
-                          <div className="text-[11px] font-mono break-all text-black max-w-[260px]">{twofaQr}</div>
+                        <div className="text-[11px] text-zinc-500 mb-3">Scan with authenticator app (Google Authenticator, Authy, 1Password, Apple Passwords)</div>
+                        <div className="flex justify-center">
+                          <QRCodeDisplay value={twofaQr || ""} size={200} label="Scan this QR code with your authenticator app" copyable={true} />
                         </div>
-                        <div className="mt-2 flex gap-2">
-                          <input value={twofaSecret} readOnly className="flex-1 px-2 py-1.5 rounded bg-[#0F0F11] border border-white/[0.06] text-xs font-mono" />
-                          <button onClick={()=> copy(twofaSecret!, "2fa")} className="px-2 py-1 rounded bg-white/[0.06] border border-white/[0.06] text-xs">{copied==="2fa" ? <Check size={12}/> : <Copy size={12}/>}</button>
+                        <div className="mt-3 flex gap-2">
+                          <div className="flex-1 relative">
+                            <div className="text-[10px] text-zinc-500 mb-1">Manual entry secret</div>
+                            <input value={twofaSecret || ""} readOnly className="w-full px-2 py-1.5 rounded bg-[#0F0F11] border border-white/[0.06] text-xs font-mono tracking-wider" />
+                          </div>
+                          <button onClick={()=> copy(twofaSecret!, "2fa")} className="self-end px-2 py-1.5 rounded bg-white/[0.06] border border-white/[0.06] text-xs flex items-center gap-1">{copied==="2fa" ? <Check size={12}/> : <Copy size={12}/>} Copy</button>
                         </div>
-                        <p className="text-[11px] text-zinc-500 mt-2">Manual secret: copy above if you can't scan QR. Enter a valid 6-digit code below to confirm.</p>
+                        <p className="text-[11px] text-zinc-500 mt-2">Can&apos;t scan? Copy the secret above and paste it into your authenticator manually. Then enter a valid 6-digit code below.</p>
                       </div>
                       <div className="flex gap-2">
                         <input value={twofaCode} onChange={e=> setTwofaCode(e.target.value)} placeholder="123456" maxLength={6} className="flex-1 px-3 py-2 rounded-xl bg-[#0F0F11] border border-white/[0.06] text-sm font-mono tracking-widest text-center" />

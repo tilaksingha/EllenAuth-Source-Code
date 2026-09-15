@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     bot_prefix: str = Field(default="!", alias="BOT_PREFIX")
     owner_ids: str = Field(default="", alias="OWNER_IDS")
     bot_invite_link: str = Field(default="https://discord.com/oauth2/authorize?client_id=1545410426588897401&scope=bot+applications.commands&permissions=8", alias="BOT_INVITE_LINK")
-    support_server_link: str = Field(default="https://discord.gg/raff", alias="SUPPORT_SERVER_LINK")
+    support_server_link: str = Field(default="https://dsc.gg/rafff", alias="SUPPORT_SERVER_LINK")
     shard_count: int = Field(default=0, alias="SHARD_COUNT")
     # Bot appearance - global vs per-guild isolation
     # — Global presence only: BOT_STATUS / BOT_STREAM_URL / BOT_STATUSES control Activity/Status (online/idle/dnd...).
@@ -144,4 +144,4 @@ settings = Settings()
 BOT_ID = settings.discord_bot_id or "1545410426588897401"
 APP_ID = settings.discord_app_id or BOT_ID
 DEFAULT_MAX_APPS = 1
-DEFAULT_MAX_KEYS_PER_APP = 50
+DEFAULT_MAX_KEYS_PER_APP = 30
