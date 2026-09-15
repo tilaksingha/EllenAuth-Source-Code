@@ -170,22 +170,47 @@ class AdminCog(commands.Cog):
             await interaction.followup.send(embed=e, ephemeral=True)
             await log_admin("Sessions", str(interaction.user.id), app_name, f"{len(sess)} sessions")
 
-    @app_commands.command(name="help", description="Help - owner->client->app->key + subs/users + voice + appearance")
+    @app_commands.command(name="help", description="Show help — grouped commands, with owner filtering")
     async def help_cmd(self, interaction: discord.Interaction):
-        e = brand_embed(f"{settings.auth_name} Help — {settings.project_name}", "MongoDB 7 • Sharded • ELLEN AUTH • Voice 24/7 • Subscriptions & Users")
-        e.add_field(name="① Register & Connect", value="`/register` *(disabled → use website)* `https://yourdomain.com/signup`\n`/connect email password security_code` → link Discord\n`/disconnect` → unlink (Yes/No)\n`/details` → see `client id` `secret` `version` + apps (ephemeral)\n`/my-ownerid` → quick ownerid", inline=False)
-        e.add_field(name="② Owner Controls", value="`/client-list` `/client-info user` `/client-set-premium user true/false` `/client-set-limits user max_apps max_keys` `/premiumlist` (10 per msg, public) `/serverlist` (owner, 10 per msg)", inline=False)
-        e.add_field(name="③ Apps", value="`/app-create name [version] [hwid_lock]` `/app-list` `/app-info name` `/app-delete name` `/app-regen-secret name`", inline=False)
-        e.add_field(name="④ Subscriptions (shared across apps)", value="`/sub-create name level` → default `default` lvl1 auto\n`/sub-list` `/sub-info` `/sub-delete` — same hierarchy as apps, used in keys/users", inline=False)
-        e.add_field(name="⑤ Keys (per-key hwid_lock)", value="`/key-create app amount duration level hwid_lock:true/false [subscription] [note]`\n`/key-list app` `/key-info key` `/key-ban|unban|pause|delete|reset-hwid|edit` (supports subscription)", inline=False)
-        e.add_field(name="⑥ Users (username/password)", value="`/user-create app username password [subscription]`\n`/user-list app` `/user-info app username` `/user-delete|ban|unban|reset-hwid|edit` — hwid_lock true by default; end-users `register username password key` via SDK key", inline=False)
-        e.add_field(name="⑦ Vars / Sessions / Blacklist", value="`/var-set app var_id value [authed]` `/var-list app` `/var-delete app var_id`\n`/app-stats app` `/sessions app` `/blacklist-add app [hwid] [ip]`", inline=False)
-        e.add_field(name="⑧ Bot Appearance (premium+owner) — PER-SERVER ONLY", value="`/botappearance [name] [avatar] [avatar_url] [banner] [banner_url] [bio]` — **ALL per-server via `guild.me.edit` (`edit_my_member`)** for THIS guild only, **global untouched**\n• `avatar` → `guild.me.edit(avatar=bytes)` — per-guild avatar, global avatar **untouched**\n• `banner` → `guild.me.edit(banner=bytes)` — per-guild banner, global **untouched**\n• `bio:your text` (max 190, Discord 2.7 Member.bio) or `bio:clear` → `guild.me.edit(bio=)` — per-guild bio, global bio **untouched**\n• `name` → `guild.me.edit(nick=)` — per-guild nick, global username **untouched**\n*No args → shows current per-server appearance* • ✅ No `bot.user.edit` anywhere — Avatar/banner/bio per-server verified", inline=False)
-        e.add_field(name="⑨ Voice 24/7 — Marketing", value="`/join` → bot joins your VC (moves if already in another; **voice deps fixed**)\n`/247` → Enable/Disable 24/7 button (must be in same VC as bot)\n`/leave` → confirmation Yes/No (must be in bot's VC, disables 24/7)\n*242 rejoin on restart/reload/disconnect via `vc_247` Mongo* — bot auto-rejoins stored VC", inline=False)
-        e.add_field(name="⑩ Utility", value="`/commands` auto list, `/ping` bot/db/api ms, `/stats` servers/users/uptime/cpu/shard, `/uptime`, `/servercount`, `/usercount`, `/serverlist`", inline=False)
-        e.add_field(name="About / Mention", value="`@ELLEN AUTH` → public quick-start embed (everyone)", inline=False)
+        await interaction.response.defer(ephemeral=True)
+        tree_cmds = self.bot.tree.get_commands()
+        is_owner = is_owner_discord(str(interaction.user.id))
+        owner_only = {"client-list","client-info","client-set-premium","client-set-limits","premiumlist","serverlist","admin","owner","client-admin","admin-access","app-stats"}
+        if not is_owner:
+            tree_cmds = [c for c in tree_cmds if c.name not in owner_only]
+        groups = {
+            "Account / Linking": ["register","connect","disconnect","details","my-ownerid","update-client-id","update-client-secret","update-client-version","update-app-version"],
+            "Applications": ["app-create","app-list","app-info","app-delete","app-regen-secret"],
+            "Keys": ["key-create","key-list","key-info","key-ban","key-unban","key-pause","key-delete","key-reset-hwid","key-edit"],
+            "Users": ["user-create","user-list-full","user-info","user-delete","user-ban","user-unban","user-reset-hwid","user-edit"],
+            "Subscriptions": ["sub-create","sub-list","sub-info","sub-delete"],
+            "Variables / Misc": ["var-set","var-list","var-delete","blacklist-add","sessions","app-stats","user-list"],
+            "Voice": ["join","247","leave","botappearance"],
+            "Utility": ["commands","help","ping","stats","uptime","servercount","usercount","serverlist"],
+        }
+        cmd_by_name = {c.name: c for c in tree_cmds}
+        e = brand_embed(f"{settings.auth_name} Help — {settings.project_name}{' • Owner' if is_owner else ''}", f"**{settings.project_name}** • Grouped • `{len(cmd_by_name)}` commands" + (" • Owner view" if is_owner else ""))
+        for group_name, names in groups.items():
+            lines=[]
+            for n in names:
+                c = cmd_by_name.get(n)
+                if not c: continue
+                desc=(c.description or "")[:70]
+                if n=="connect":
+                    # Updated: /connect now supports code:<code> and deprecated legacy
+                    if "code" not in desc.lower():
+                        desc = desc + " — use code:<code> (10-min, Recommended) or legacy email/password (deprecated)"
+                    lines.append(f"`/{c.name}` — {desc}")
+                else:
+                    lines.append(f"`/{c.name}` — {desc}")
+            if lines:
+                e.add_field(name=f"{group_name} ({len(lines)})", value="\n".join(lines)[:1024], inline=False)
+        remaining=[c for n,c in cmd_by_name.items() if not any(n in v for v in groups.values())]
+        if remaining:
+            lines=[f"`/{c.name}` — {(c.description or '')[:70]}" for c in sorted(remaining, key=lambda x: x.name)]
+            e.add_field(name=f"Other ({len(lines)})", value="\n".join(lines)[:1024], inline=False)
         e.add_field(name="Invite / Support", value=f"[Invite]({settings.bot_invite_link}) | [Support]({settings.support_server_link})", inline=False)
-        e.set_footer(text=f"{settings.auth_name} • {settings.project_name} • /help • ELLEN AUTH • Use {settings.bot_invite_link[:40]}...")
-        await interaction.response.send_message(embed=e, ephemeral=False)
+        e.set_footer(text=f"{settings.auth_name} • {settings.project_name} • /connect code:<code> recommended • Invite: {settings.bot_invite_link[:40]}...")
+        await interaction.followup.send(embed=e, ephemeral=True)
 
 async def setup(bot): await bot.add_cog(AdminCog(bot))

@@ -12,30 +12,28 @@ type Props = {
 
 export function Pagination({ page, totalPages, total, pageSize, onPageChange, className = "" }: Props) {
   if (totalPages <= 1 && total <= pageSize) {
-    // Still show showing text but no page buttons if only 1 page
     const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
     const end = Math.min(page * pageSize, total);
     return (
-      <div className={`flex flex-col sm:flex-row items-center justify-between gap-3 p-4 glass rounded-xl font-outfit ${className}`}>
-        <span className="text-sm text-[var(--text)]/60 font-outfit">
-          {total === 0 ? "No results" : `Showing ${start}-${end} of ${total}`}
-          <span className="hidden sm:inline"> • </span>
-          <span className="block sm:inline text-xs">Page {page} of {totalPages}</span>
+      <div className={`flex flex-col sm:flex-row items-center justify-between gap-3 px-4 h-[52px] bg-[#111113] border border-zinc-800 rounded-[12px] ${className}`}>
+        <span className="text-[13px] tracking-[-0.01em] text-zinc-500">
+          {total === 0 ? "No results" : `Showing ${start}–${end} of ${total}`}
+          <span className="ml-2 text-zinc-600">• Page {page} of {totalPages}</span>
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <button
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
-            className="px-3 py-2 rounded-xl bg-[var(--glass)] hover:bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 font-outfit transition"
+            className="h-8 px-3 rounded-[9px] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[12.5px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition"
           >
-            <ChevronLeft size={14} /> Previous
+            <ChevronLeft size={13} /> Previous
           </button>
           <button
             disabled={page >= totalPages}
             onClick={() => onPageChange(page + 1)}
-            className="px-3 py-2 rounded-xl bg-[var(--glass)] hover:bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 font-outfit transition"
+            className="h-8 px-3 rounded-[9px] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[12.5px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition"
           >
-            Next <ChevronRight size={14} />
+            Next <ChevronRight size={13} />
           </button>
         </div>
       </div>
@@ -45,7 +43,6 @@ export function Pagination({ page, totalPages, total, pageSize, onPageChange, cl
   const start = (page - 1) * pageSize + 1;
   const end = Math.min(page * pageSize, total);
 
-  // Generate visible page numbers (max 5)
   const getVisiblePages = (): number[] => {
     if (totalPages <= 5) return Array.from({ length: totalPages }, (_, i) => i + 1);
     let startPage = Math.max(1, page - 2);
@@ -56,24 +53,22 @@ export function Pagination({ page, totalPages, total, pageSize, onPageChange, cl
   const visible = getVisiblePages();
 
   return (
-    <div className={`flex flex-col lg:flex-row items-center justify-between gap-4 p-4 glass rounded-xl border border-[var(--border)] font-outfit ${className}`}>
-      <div className="text-sm text-[var(--text)]/70 font-outfit text-center lg:text-left">
-        <span className="font-medium text-[var(--text)]">
-          {total === 0 ? "No results" : `Showing ${start}-${end} of ${total}`}
+    <div className={`flex flex-col lg:flex-row items-center justify-between gap-3 px-4 py-3 bg-[#111113] border border-zinc-800 rounded-[12px] ${className}`}>
+      <div className="text-[13px] tracking-[-0.01em] text-zinc-500 text-center lg:text-left">
+        <span className="font-[500] text-zinc-300">
+          {total === 0 ? "No results" : `Showing ${start}–${end} of ${total}`}
         </span>
-        <span className="mx-2 text-[var(--text)]/30 hidden sm:inline">•</span>
-        <span className="text-xs sm:text-sm text-[var(--text)]/60 block sm:inline mt-1 sm:mt-0">
-          Page {page} of {totalPages}
-        </span>
+        <span className="mx-2 text-zinc-700 hidden sm:inline">•</span>
+        <span className="text-[12.5px] text-zinc-500 block sm:inline">Page {page} of {totalPages}</span>
       </div>
 
       <div className="flex items-center gap-1.5 flex-wrap justify-center">
         <button
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
-          className="px-3.5 py-2 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--glass)] border border-[var(--border)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 font-outfit transition hover:shadow-sm"
+          className="h-8 px-3 rounded-[9px] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[12.5px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition"
         >
-          <ChevronLeft size={14} /> Previous
+          <ChevronLeft size={13} /> Previous
         </button>
 
         <div className="flex items-center gap-1 mx-1">
@@ -81,23 +76,23 @@ export function Pagination({ page, totalPages, total, pageSize, onPageChange, cl
             <>
               <button
                 onClick={() => onPageChange(1)}
-                className={`w-9 h-9 rounded-xl text-xs font-semibold border transition font-outfit ${
-                  page === 1 ? "bg-gradient-to-r from-brand to-brand-neon text-white border-brand shadow-md" : "bg-[var(--bg-soft)] hover:bg-[var(--glass)] border-[var(--border)] text-[var(--text)]/70"
+                className={`w-8 h-8 rounded-[9px] text-[12.5px] font-[600] border transition ${
+                  page === 1 ? "bg-[#BE123C] text-white border-[#BE123C]" : "bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400"
                 }`}
               >
                 1
               </button>
-              {visible[0] > 2 && <span className="px-1 text-[var(--text)]/30">…</span>}
+              {visible[0] > 2 && <span className="px-1 text-zinc-600 text-xs">…</span>}
             </>
           )}
           {visible.map((p) => (
             <button
               key={p}
               onClick={() => onPageChange(p)}
-              className={`w-9 h-9 rounded-xl text-xs font-semibold border transition font-outfit ${
+              className={`w-8 h-8 rounded-[9px] text-[12.5px] font-[600] border transition ${
                 p === page
-                  ? "bg-gradient-to-r from-brand to-brand-neon text-white border-brand shadow-md shadow-brand/20 scale-105"
-                  : "bg-[var(--bg-soft)] hover:bg-[var(--glass)] border-[var(--border)] text-[var(--text)]/70 hover:text-[var(--text)] hover:shadow-sm"
+                  ? "bg-[#BE123C] text-white border-[#BE123C] shadow-sm"
+                  : "bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400 hover:text-zinc-200"
               }`}
             >
               {p}
@@ -105,11 +100,11 @@ export function Pagination({ page, totalPages, total, pageSize, onPageChange, cl
           ))}
           {visible[visible.length - 1] < totalPages && (
             <>
-              {visible[visible.length - 1] < totalPages - 1 && <span className="px-1 text-[var(--text)]/30">…</span>}
+              {visible[visible.length - 1] < totalPages - 1 && <span className="px-1 text-zinc-600 text-xs">…</span>}
               <button
                 onClick={() => onPageChange(totalPages)}
-                className={`w-9 h-9 rounded-xl text-xs font-semibold border transition font-outfit ${
-                  page === totalPages ? "bg-gradient-to-r from-brand to-brand-neon text-white border-brand shadow-md" : "bg-[var(--bg-soft)] hover:bg-[var(--glass)] border-[var(--border)] text-[var(--text)]/70"
+                className={`w-8 h-8 rounded-[9px] text-[12.5px] font-[600] border transition ${
+                  page === totalPages ? "bg-[#BE123C] text-white border-[#BE123C]" : "bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400"
                 }`}
               >
                 {totalPages}
@@ -121,9 +116,9 @@ export function Pagination({ page, totalPages, total, pageSize, onPageChange, cl
         <button
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
-          className="px-3.5 py-2 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--glass)] border border-[var(--border)] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 font-outfit transition hover:shadow-sm"
+          className="h-8 px-3 rounded-[9px] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[12.5px] font-[500] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition"
         >
-          Next <ChevronRight size={14} />
+          Next <ChevronRight size={13} />
         </button>
       </div>
     </div>

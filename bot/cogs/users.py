@@ -54,18 +54,21 @@ async def user_autocomplete(interaction: discord.Interaction, current: str):
 class UsersCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    @app_commands.command(name="user-create", description="Create user (username/password) for app — optional subscription (default 'default')")
-    @app_commands.describe(app_name="app name", username="username 3-32 alnum _ -", password="password 4-64", subscription="subscription name (optional, default 'default')")
+    @app_commands.command(name="user-create", description="Create user (username/password) for app — optional subscription (default 'default') + expiry")
+    @app_commands.describe(app_name="app name", username="username 3-32 alnum _ -", password="password 1-64", subscription="subscription name (optional, default 'default')", expires_at="Expiry: 'lifetime'/'0' or ISO-8601 date (e.g. 2026-12-31T23:59:59Z)")
+    # Task 3: password min 1 (was 4)
     @app_commands.autocomplete(app_name=app_autocomplete, subscription=sub_autocomplete)
-    async def user_create(self, interaction: discord.Interaction, app_name: str, username: str, password: str, subscription: str | None = None):
+    async def user_create(self, interaction: discord.Interaction, app_name: str, username: str, password: str, subscription: str | None = None, expires_at: str | None = None):
         await interaction.response.defer(ephemeral=True)
         await init_mongo()
         client = await get_client_by_discord(str(interaction.user.id))
         if not client: await interaction.followup.send(embed=error_embed("Not registered","Use `/register`"), ephemeral=True); return
         app = await get_app(app_name, client["ownerid"])
         if not app: await interaction.followup.send(embed=error_embed("App not found", f"`{app_name}`"), ephemeral=True); return
+        # Task1: pass expires_at through to helper (single source of truth, don't duplicate logic)
+        exp_val = expires_at if expires_at is not None else None  # None => lifetime
         try:
-            user = await create_user(app_name, client["ownerid"], username.strip(), password, subscription=subscription, created_by=str(interaction.user.id))
+            user = await create_user(app_name, client["ownerid"], username.strip(), password, subscription=subscription, created_by=str(interaction.user.id), expires_at=exp_val)
         except ValueError as ve:
             await interaction.followup.send(embed=error_embed("Failed", str(ve)), ephemeral=True); return
         except Exception as ex:
@@ -191,7 +194,7 @@ class UsersCog(commands.Cog):
         await interaction.followup.send(embed=e, ephemeral=True)
 
     @app_commands.command(name="user-edit", description="Edit user password / subscription")
-    @app_commands.describe(app_name="app name", username="username", new_password="new password 4-64", subscription="new subscription (optional)")
+    @app_commands.describe(app_name="app name", username="username", new_password="new password 1-64", subscription="new subscription (optional)")
     @app_commands.autocomplete(app_name=app_autocomplete, subscription=sub_autocomplete)
     async def user_edit(self, interaction: discord.Interaction, app_name: str, username: str, new_password: str | None = None, subscription: str | None = None):
         await interaction.response.defer(ephemeral=True)
@@ -202,8 +205,8 @@ class UsersCog(commands.Cog):
         if not user: await interaction.followup.send(embed=error_embed("Not found",""), ephemeral=True); return
         upd = {}
         if new_password is not None:
-            if len(new_password) < 4 or len(new_password) > 64:
-                await interaction.followup.send(embed=error_embed("Invalid password","4-64"), ephemeral=True); return
+            if len(new_password) < 1 or len(new_password) > 64:
+                await interaction.followup.send(embed=error_embed("Invalid password","1-64"), ephemeral=True); return
             from common.crypto import hash_password
             upd["password_hash"] = hash_password(new_password)
         if subscription is not None:

@@ -153,6 +153,16 @@ public:
         nlohmann::json p={{"fileid",fileid},{"session_token",sessionToken},{"ownerid",ownerid}};
         auto r=post("/api/v1/"+name+"/file",p); auto j=nlohmann::json::parse(r); if(j["success"].get<bool>() && j.contains("contents")) return j["contents"].get<std::string>(); throw RaffAuthError("download failed");
     }
+    bool chatsend(const std::string& message, const std::string& channel="general"){
+        checkInit(); if(sessionToken.empty()) throw RaffAuthError("Not logged in");
+        nlohmann::json p={{"channel",channel},{"message",message},{"session_token",sessionToken},{"ownerid",ownerid}};
+        auto r=post("/api/v1/"+name+"/chatsend",p); auto j=nlohmann::json::parse(r); return j["success"].get<bool>();
+    }
+    nlohmann::json chatget(const std::string& channel="general"){
+        checkInit(); if(sessionToken.empty()) throw RaffAuthError("Not logged in");
+        nlohmann::json p={{"channel",channel},{"session_token",sessionToken},{"ownerid",ownerid}};
+        auto r=post("/api/v1/"+name+"/chatget",p); auto j=nlohmann::json::parse(r); if(j["success"].get<bool>()) return j["messages"]; throw RaffAuthError("chatget failed");
+    }
     std::string getSessionToken() const { return sessionToken; }
     std::string expirydaysleft(const std::string& type, int idx=0){ checkInit(); return "0"; }
 };

@@ -287,19 +287,13 @@ class CodeConfirmView(discord.ui.View):
 class ClientsCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    # --- /register disabled — redirect to website signup + /connect ---
-    # Old register flow (Email/Password/4Qs/Code) is now disabled.
-    # Kept commented for reference; the active command below redirects.
-    # @app_commands.command(name="register", description="Register — website-style with email, password, 4 security questions & code")
-    # async def register(self, interaction: discord.Interaction):
-    #     ... (old registration flow removed) ...
-
     @app_commands.command(name="register", description="Disabled — please sign up via website and use /connect")
     async def register(self, interaction: discord.Interaction):
-        # Disabled: instruct to use website signup
-        e = brand_embed("Registration Disabled", "Please sign up via website at **https://yourdomain.com/signup** and then use **/connect** to link your Discord.")
-        e.add_field(name="How to get started", value="1) Go to `https://yourdomain.com/signup`\n2) Create account (email + password + 4 security questions + security code)\n3) Come back to Discord and run `/connect email password security_code`\n4) Then use `/details`, `/app-create`, etc.", inline=False)
-        e.add_field(name="Already have an account?", value="Use `/connect your_email your_password your_security_code` to link.", inline=False)
+        # Disabled: instruct to use website signup — Task 8: recommend one-time code flow
+        e = brand_embed("Registration Disabled", "Please sign up via website at **https://yourdomain.com/signup** and then link your Discord.")
+        e.add_field(name="Recommended (secure)", value="1) Go to `https://yourdomain.com/signup` → create account\n2) In Dashboard → Settings → **Discord Linking** → **Generate Code** (10min single-use)\n3) In Discord run `/connect code:<code>` (password never typed in DM)\n4) Then use `/details`, `/app-create`, etc.", inline=False)
+        e.add_field(name="Legacy (still works)", value="Alternatively: `/connect email:you@example.com password:yourpass security_code:yourcode` — but typing password in Discord DM is discouraged (Discord logs DMs, visible in history). Prefer the one-time code.", inline=False)
+        e.add_field(name="Already have an account?", value="Generate a code on website Settings → Discord Linking, then `/connect code:<code>` in Discord, or legacy `/connect email:.. password:.. security_code:..`.", inline=False)
         e.set_footer(text="ELLEN AUTH • Website signup required • Discord management via /connect, /disconnect")
         try:
             await interaction.response.send_message(embed=e, ephemeral=True)
@@ -395,19 +389,42 @@ class ClientsCog(commands.Cog):
             await interaction.followup.send(embed=error_embed("Failed", msg), ephemeral=True)
             await log_client("Update Secret Failed", str(interaction.user.id), msg, success_flag=False)
 
-    @app_commands.command(name="update-client-version", description="Change your version (default 1.0) — changeable")
+    @app_commands.command(name="update-client-version", description="(Deprecated) Change account version — use /update-app-version for per-app")
     @app_commands.describe(new_version="e.g. 1.0, 2.5")
     async def update_client_version(self, interaction: discord.Interaction, new_version: str):
         await interaction.response.defer(ephemeral=True)
         await init_mongo()
+        # Task 6: deprecated cascade removed — still updates client version only for compat
         ok, msg = await update_client_version(str(interaction.user.id), new_version.strip())
         if ok:
-            await interaction.followup.send(embed=success_embed("Version updated", f"New `version` = `{msg}` — all apps updated."), ephemeral=True)
-            clog_success(f"Client {interaction.user.id} version -> {msg}")
-            await log_client("Update Version", str(interaction.user.id), f"version `{msg}`")
+            await interaction.followup.send(embed=success_embed("Version updated (deprecated)", f"Account `version` = `{msg}` — per-app versions are now independent. Use `/update-app-version app_name:{msg}` to update a specific app."), ephemeral=True)
+            clog_success(f"Client {interaction.user.id} version -> {msg} (deprecated path)")
+            await log_client("Update Version (deprecated)", str(interaction.user.id), f"version `{msg}` (account only, no cascade)")
         else:
             await interaction.followup.send(embed=error_embed("Failed", msg), ephemeral=True)
             await log_client("Update Version Failed", str(interaction.user.id), msg, success_flag=False)
+
+    @app_commands.command(name="update-app-version", description="Change per-app version (Task 6 — independent, not account-level)")
+    @app_commands.describe(app_name="app name", new_version="e.g. 1.0, 2.5")
+    async def update_app_version_cmd(self, interaction: discord.Interaction, app_name: str, new_version: str):
+        await interaction.response.defer(ephemeral=True)
+        await init_mongo()
+        from api.helpers import get_client_by_discord, get_app, update_app_version as helper_update_app_version
+        client = await get_client_by_discord(str(interaction.user.id))
+        if not client:
+            await interaction.followup.send(embed=error_embed("Not registered", "Use `/register` or website signup + `/connect`"), ephemeral=True); return
+        app = await get_app(app_name, client["ownerid"])
+        if not app:
+            await interaction.followup.send(embed=error_embed("App not found", f"`{app_name}` not found for your ownerid `{client['ownerid']}`"), ephemeral=True); return
+        ok, msg = await helper_update_app_version(app_name, client["ownerid"], new_version.strip())
+        if ok:
+            await interaction.followup.send(embed=success_embed("App Version Updated", f"App `{app_name}` version -> `{msg}` (per-app, account version unchanged)"), ephemeral=True)
+            clog_success(f"App version {app_name} -> {msg} by {interaction.user.id}")
+            try: await log_client("Update App Version", str(interaction.user.id), f"app {app_name} version `{msg}`")
+            except: pass
+        else:
+            await interaction.followup.send(embed=error_embed("Failed", msg), ephemeral=True)
+            await log_client("Update App Version Failed", str(interaction.user.id), msg, success_flag=False)
 
     @app_commands.command(name="client-list", description="Owner: list all clients [owner only]")
     async def client_list(self, interaction: discord.Interaction):

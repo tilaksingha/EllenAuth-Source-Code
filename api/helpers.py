@@ -28,6 +28,41 @@ def generate_license_key(segment_len: int = 4, segments: int = 4) -> str:
 
 def utcnow(): return datetime.now(timezone.utc)
 
+def parse_expires_at(value) -> datetime | None:
+    """
+    Parse expires_at value per Task 1:
+    - None, "0", 0, "", "lifetime" (case-insensitive) => None (lifetime)
+    - ISO-8601 string => datetime UTC aware
+    - datetime object => ensure UTC aware
+    Raises ValueError if format invalid.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value
+    if isinstance(value, (int, float)):
+        if value == 0:
+            return None
+        raise ValueError("expires_at numeric only 0 allowed for lifetime")
+    if isinstance(value, str):
+        v = value.strip()
+        if v == "" or v == "0" or v.lower() == "lifetime" or v.lower() == "null":
+            return None
+        # Try ISO-8601
+        try:
+            # Handle Z suffix
+            if v.endswith("Z"):
+                v = v[:-1] + "+00:00"
+            dt = datetime.fromisoformat(v)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except Exception as e:
+            raise ValueError(f"Invalid expires_at ISO-8601: {value} ({e})")
+    raise ValueError(f"Invalid expires_at type: {type(value)}")
+
 def is_owner_discord(discord_id: str) -> bool:
     return str(discord_id) in settings.owner_id_list
 
@@ -320,29 +355,48 @@ async def update_client_version(discord_id: str, new_version: str) -> tuple[bool
         return False, "version 1-32 chars"
     if settings.is_mongo:
         await mongo_update_one("clients", {"discord_id": str(discord_id)}, {"$set": {"version": new_version}})
-        client = await get_client_by_discord(discord_id)
-        if client:
-            from api.mongo import get_mongo
-            await get_mongo()["applications"].update_many({"ownerid": client["ownerid"]}, {"$set": {"version": new_version}})
+        # Task 6: removed cascade to applications — per-app version is independent now
         return True, new_version
     return False, "Mongo required"
 
+async def update_app_version(app_name: str, ownerid: str, new_version: str) -> tuple[bool, str]:
+    """Per-app version update (Task 6) — does not touch clients.version"""
+    if not new_version or len(new_version) > 32:
+        return False, "version 1-32 chars"
+    if settings.is_mongo:
+        res = await mongo_update_one("applications", {"name": app_name, "ownerid": ownerid}, {"$set": {"version": new_version}})
+        if res.matched_count == 0:
+            return False, "App not found"
+        return True, new_version
+    else:
+        from api.database import AsyncSessionLocal
+        from sqlalchemy import select
+        from api.models import Application
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == ownerid))
+            app = res.scalar_one_or_none()
+            if not app:
+                return False, "App not found"
+            app.version = new_version
+            await db.commit()
+            return True, new_version
+
 # ---------- Subscription helpers (same hierarchy as Application — per ownerid, shared across apps) ----------
 async def ensure_default_subscription(ownerid: str) -> dict | None:
-    """Ensure 'default' level 1 subscription exists for ownerid."""
+    """Ensure 'default' level 0 subscription exists for ownerid (Task 5)."""
     sub = await get_subscription(ownerid, "default")
     if sub:
         return sub
     try:
-        return await create_subscription(ownerid, "default", level=1, created_by="system")
+        return await create_subscription(ownerid, "default", level=0, created_by="system")
     except Exception:
         return await get_subscription(ownerid, "default")
 
 async def create_subscription(ownerid: str, name: str, level: int, created_by: str | None = None) -> dict:
     if not name or len(name) < 1 or len(name) > 64:
         raise ValueError("subscription name 1-64 chars")
-    if not 1 <= level <= 9999:
-        raise ValueError("level 1-9999")
+    if not 0 <= level <= 9999:
+        raise ValueError("level 0-9999")
     name = name.strip()
     # ensure owner exists? allow any
     if settings.is_mongo:
@@ -443,7 +497,7 @@ async def get_app(name: str, ownerid: str) -> dict | None:
             res = await db.execute(select(Application).where(Application.name == name, Application.owner_id == ownerid))
             app = res.scalar_one_or_none()
             if not app: return None
-            return {"_id": app.id, "id": app.id, "name": app.name, "ownerid": app.owner_id, "owner_id": app.owner_id, "secret": app.secret, "seller_key": app.seller_key, "version": app.version, "hwid_lock": app.hwid_lock, "enabled": app.enabled, "created_at": app.created_at, "discord_owner_id": app.owner_id}
+            return {"_id": app.id, "id": app.id, "name": app.name, "ownerid": app.owner_id, "owner_id": app.owner_id, "secret": app.secret, "seller_key": app.seller_key, "version": app.version, "hwid_lock": app.hwid_lock, "enabled": app.enabled, "paused": getattr(app, "paused", False), "pause_message": getattr(app, "pause_message", "Application is currently under maintenance."), "download_link": getattr(app, "download_link", ""), "app_hash": getattr(app, "app_hash", ""), "created_at": app.created_at, "discord_owner_id": app.owner_id}
 
 async def get_app_by_name_global(name: str) -> list[dict]:
     if settings.is_mongo:
@@ -454,7 +508,7 @@ async def get_app_by_name_global(name: str) -> list[dict]:
         from api.models import Application
         async with AsyncSessionLocal() as db:
             res = await db.execute(select(Application).where(Application.name == name))
-            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id, "_id": a.id, "created_at": a.created_at} for a in res.scalars().all()]
+            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "paused": getattr(a, "paused", False), "pause_message": getattr(a, "pause_message", "Application is currently under maintenance."), "download_link": getattr(a, "download_link", ""), "app_hash": getattr(a, "app_hash", ""), "seller_key": a.seller_key, "id": a.id, "_id": a.id, "created_at": a.created_at} for a in res.scalars().all()]
 
 async def list_apps_by_ownerid(ownerid: str, skip: int = 0, limit: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
     if page is not None:
@@ -476,7 +530,7 @@ async def list_apps_by_ownerid(ownerid: str, skip: int = 0, limit: int = 0, page
             if skip: q = q.offset(skip)
             if limit: q = q.limit(limit)
             res = await db.execute(q)
-            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id, "_id": a.id} for a in res.scalars().all()]
+            return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "paused": getattr(a, "paused", False), "pause_message": getattr(a, "pause_message", "Application is currently under maintenance."), "download_link": getattr(a, "download_link", ""), "app_hash": getattr(a, "app_hash", ""), "seller_key": a.seller_key, "id": a.id, "_id": a.id} for a in res.scalars().all()]
 
 async def list_apps_by_discord(discord_id: str) -> list[dict]:
     # discord owner -> find client -> list by ownerid
@@ -495,17 +549,15 @@ async def list_apps_by_discord(discord_id: str) -> list[dict]:
             return [{"name": a.name, "ownerid": a.owner_id, "secret": a.secret, "version": a.version, "hwid_lock": a.hwid_lock, "enabled": a.enabled, "seller_key": a.seller_key, "id": a.id} for a in res.scalars().all()]
 
 async def create_app(name: str, ownerid: str, discord_owner_id: str, version: str | None = None, hwid_lock: bool = True) -> dict:
-    # Use client-level static secret/version if exists (per spec: client id/secret/version static)
+    # Task 6: per-app version independent — do not copy clients.version; default to "1.0" or provided version
     client = await get_client_by_ownerid(ownerid)
     if client and client.get("secret"):
         secret = client["secret"]
-        # Use provided version or client's version
-        version = version or client.get("version") or "1.0"
     else:
         secret = generate_secret(64)
-        version = version or "1.0"
+    version = version or "1.0"
     seller_key = generate_seller_key()
-    doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "name": name, "ownerid": ownerid, "discord_owner_id": str(discord_owner_id), "secret": secret, "seller_key": seller_key, "version": version, "hwid_lock": hwid_lock, "enabled": True, "created_at": utcnow()}
+    doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "name": name, "ownerid": ownerid, "discord_owner_id": str(discord_owner_id), "secret": secret, "seller_key": seller_key, "version": version, "hwid_lock": hwid_lock, "enabled": True, "paused": False, "pause_message": "Application is currently under maintenance.", "download_link": "", "app_hash": "", "created_at": utcnow()}
     # Ensure id consistency
     doc["id"] = doc["_id"]
     if settings.is_mongo:
@@ -523,10 +575,11 @@ async def delete_app(name: str, ownerid: str) -> bool:
     if settings.is_mongo:
         from api.mongo import get_mongo
         res = await mongo_delete_one("applications", {"name": name, "ownerid": ownerid})
-        # cascade licenses etc (use same db handle, ignore errors)
+        # cascade licenses etc (use same db handle, ignore errors) — Task 7: also delete users
         try:
             m = get_mongo()
             await m["licenses"].delete_many({"app_name": name, "ownerid": ownerid})
+            await m["users"].delete_many({"app_name": name, "ownerid": ownerid})
             await m["variables"].delete_many({"app_name": name, "ownerid": ownerid})
             await m["sessions"].delete_many({"app_name": name, "ownerid": ownerid})
             await m["blacklists"].delete_many({"app_name": name, "ownerid": ownerid})
@@ -545,10 +598,10 @@ async def delete_app(name: str, ownerid: str) -> bool:
             return True
 
 # ---------- License helpers ----------
-async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 1, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None, hwid_lock: bool = True, subscription: str | None = None) -> list[dict]:
+async def create_licenses(app_name: str, ownerid: str, amount: int, level: int = 0, duration_days: int | None = 30, note: str | None = None, created_by_discord: str | None = None, prefix: str | None = None, hwid_lock: bool = True, subscription: str | None = None) -> list[dict]:
     app = await get_app(app_name, ownerid)
     if not app: raise ValueError("App not found")
-    # Resolve subscription -> level
+    # Resolve subscription -> level (Task5 default 0)
     sub_name = subscription
     sub_id = None
     if subscription:
@@ -565,10 +618,9 @@ async def create_licenses(app_name: str, ownerid: str, amount: int, level: int =
             if default_sub:
                 sub_name = default_sub["name"]
                 sub_id = default_sub["id"]
-                # If caller didn't specify level explicitly (still default 1), use subscription's level;
+                # If caller didn't specify level explicitly (still default 0), use subscription's level;
                 # Otherwise keep provided level but still tag subscription as default (for backward compat)
-                # To keep behavior simple: if level == 1 and default is level 1, keep; else keep provided level
-                if level == 1 and default_sub["level"] != 1:
+                if level == 0 and default_sub["level"] != 0:
                     level = default_sub["level"]
         except Exception:
             sub_name = "default"
@@ -722,20 +774,38 @@ async def delete_license(key: str, ownerid: str | None = None, app_name: str | N
             return True
 
 # ---------- User helpers (per app, with subscription) ----------
-async def create_user(app_name: str, ownerid: str, username: str, password: str, subscription: str | None = None, hwid: str | None = None, hwid_lock: bool = True, created_by: str | None = None) -> dict:
+async def create_user(app_name: str, ownerid: str, username: str, password: str, subscription: str | None = None, hwid: str | None = None, hwid_lock: bool = True, created_by: str | None = None, expires_at=None) -> dict:
     if not username or len(username) < 3 or len(username) > 32:
         raise ValueError("username 3-32 chars")
-    if not password or len(password) < 4 or len(password) > 64:
-        raise ValueError("password 4-64 chars")
+    if not password or len(password) < 1 or len(password) > 64:
+        raise ValueError("password 1-64 chars")
     if not re.match(r"^[A-Za-z0-9_\-]+$", username):
         raise ValueError("username alphanumeric + _ - only")
     app = await get_app(app_name, ownerid)
     if not app:
         raise ValueError("App not found")
-    # Resolve subscription -> level
+    # Parse expires_at (Task 1): None/lifetime vs ISO8601
+    try:
+        expires_dt = parse_expires_at(expires_at) if expires_at is not None or "expires_at" in locals() else None
+    except ValueError as ve:
+        raise ValueError(str(ve))
+    # Actually if caller passed expires_at param, parse it; if not passed default None already handled
+    # For helper, we need to allow explicit None = lifetime; parse_expires_at(None)=None
+    if expires_at is not None:
+        try:
+            expires_dt = parse_expires_at(expires_at)
+        except ValueError as ve:
+            raise ValueError(str(ve))
+    else:
+        # Use helper parse to normalize (None -> None)
+        expires_dt = None
+        # If expires_at was explicitly passed as string "0", it would have been handled above; here it's None
+        # So we keep lifetime
+        pass
+    # Resolve subscription -> level (Task 5 default 0)
     sub_name = subscription
     sub_id = None
-    level = 1
+    level = 0
     if subscription:
         sub = await get_subscription(ownerid, subscription.strip())
         if not sub:
@@ -752,17 +822,17 @@ async def create_user(app_name: str, ownerid: str, username: str, password: str,
                 level = default_sub["level"]
             else:
                 sub_name = "default"
-                level = 1
+                level = 0
         except Exception:
             sub_name = "default"
-            level = 1
+            level = 0
     # Check existence
     if settings.is_mongo:
         existing = await mongo_find_one("users", {"username": username, "app_name": app_name, "ownerid": ownerid})
         if existing:
             raise ValueError("Username already exists for this app")
         from common.crypto import hash_password
-        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "hwid_lock": hwid_lock, "banned": False, "created_by": created_by, "created_at": utcnow(), "last_login": None, "ip": None}
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id") or app.get("_id"), "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "hwid_lock": hwid_lock, "banned": False, "status": "active", "expires_at": expires_dt, "created_by": created_by, "created_at": utcnow(), "last_login": None, "ip": None}
         doc["id"] = doc["_id"]
         await mongo_insert_one("users", doc)
         return doc
@@ -779,9 +849,9 @@ async def create_user(app_name: str, ownerid: str, username: str, password: str,
             if res.scalar_one_or_none():
                 raise ValueError("Username exists")
             from common.crypto import hash_password
-            u = User(id=str(uuid.uuid4()), username=username, password_hash=hash_password(password), app_id=app_obj.id, hwid=hwid, subscription=sub_name, subscription_id=sub_id, level=level)
+            u = User(id=str(uuid.uuid4()), username=username, password_hash=hash_password(password), app_id=app_obj.id, hwid=hwid, subscription=sub_name, subscription_id=sub_id, level=level, expires_at=expires_dt, status="active")
             db.add(u); await db.commit(); await db.refresh(u)
-            return {"id": u.id, "_id": u.id, "username": username, "app_name": app_name, "ownerid": ownerid, "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "created_at": u.created_at}
+            return {"id": u.id, "_id": u.id, "username": username, "app_name": app_name, "ownerid": ownerid, "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "created_at": u.created_at, "expires_at": u.expires_at, "status": u.status}
 
 async def get_user(app_name: str, ownerid: str, username: str) -> dict | None:
     if settings.is_mongo:
@@ -797,7 +867,7 @@ async def get_user(app_name: str, ownerid: str, username: str) -> dict | None:
             res = await db.execute(select(User).where(User.app_id == app.id, User.username == username))
             u = res.scalar_one_or_none()
             if not u: return None
-            return {"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "subscription_id": u.subscription_id, "level": u.level, "hwid": u.hwid, "banned": u.banned, "created_at": u.created_at, "last_login": u.last_login}
+            return {"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "subscription_id": u.subscription_id, "level": u.level, "hwid": u.hwid, "banned": u.banned, "status": getattr(u, "status", "active"), "expires_at": getattr(u, "expires_at", None), "created_at": u.created_at, "last_login": u.last_login}
 
 async def list_users(app_name: str, ownerid: str, limit: int | None = None, skip: int = 0, page: int | None = None, pageSize: int | None = None) -> list[dict]:
     if page is not None:
@@ -825,7 +895,7 @@ async def list_users(app_name: str, ownerid: str, limit: int | None = None, skip
             if skip: q = q.offset(skip)
             if limit: q = q.limit(limit)
             res = await db.execute(q)
-            return [{"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "level": u.level, "hwid": u.hwid, "banned": u.banned, "created_at": u.created_at} for u in res.scalars().all()]
+            return [{"id": u.id, "_id": u.id, "username": u.username, "app_name": app_name, "ownerid": ownerid, "subscription": u.subscription, "level": u.level, "hwid": u.hwid, "banned": u.banned, "status": getattr(u, "status", "active"), "expires_at": getattr(u, "expires_at", None), "created_at": u.created_at} for u in res.scalars().all()]
 
 
 async def delete_user(app_name: str, ownerid: str, username: str) -> bool:
@@ -866,10 +936,20 @@ async def update_user(app_name: str, ownerid: str, username: str, **fields) -> b
             await db.commit()
             return True
 
-async def register_user_via_key(app_name: str, ownerid: str, username: str, password: str, key: str, hwid: str, ip: str | None = None) -> dict:
-    """Register via license key (3 fields username, password, key) — per spec hwid_lock true by default."""
+async def register_user_via_key(app_name: str, ownerid: str, username: str, password: str, key: str, hwid: str, ip: str | None = None, expires_at=None) -> dict:
+    """Register via license key (3 fields username, password, key) — per spec hwid_lock true by default. Task1: also handles expires_at."""
     if not all([username, password, key, hwid]):
         raise ValueError("username, password, key, hwid required")
+    # Task 3: password min 1
+    if len(password) < 1 or len(password) > 64:
+        raise ValueError("password 1-64 chars")
+    # Parse expires_at if provided (Task1); if not provided, user inherits lifetime (None)
+    expires_dt = None
+    if expires_at is not None:
+        try:
+            expires_dt = parse_expires_at(expires_at)
+        except ValueError as ve:
+            raise ValueError(str(ve))
     app = await get_app(app_name, ownerid)
     if not app:
         raise ValueError("App not found")
@@ -898,7 +978,7 @@ async def register_user_via_key(app_name: str, ownerid: str, username: str, pass
         # Use license's subscription
         sub_name = lic.get("subscription") or "default"
         sub_id = lic.get("subscription_id")
-        level = lic.get("level", 1)
+        level = lic.get("level", 0)
         # Ensure subscription exists, else fallback to default
         if sub_name:
             try:
@@ -907,7 +987,7 @@ async def register_user_via_key(app_name: str, ownerid: str, username: str, pass
                     level = sub["level"]
             except Exception:
                 pass
-        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id"), "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "hwid_lock": hwid_lock, "license_key": key, "license_id": lic.get("id"), "banned": False, "created_at": utcnow(), "last_login": None, "ip": ip}
+        doc = {"_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "username": username, "password_hash": hash_password(password), "app_name": app_name, "ownerid": ownerid, "app_id": app.get("id"), "subscription": sub_name, "subscription_id": sub_id, "level": level, "hwid": hwid, "hwid_lock": hwid_lock, "license_key": key, "license_id": lic.get("id"), "banned": False, "status": "active", "expires_at": expires_dt, "created_at": utcnow(), "last_login": None, "ip": ip}
         doc["id"] = doc["_id"]
         await get_mongo()["users"].insert_one(doc)
         await update_license(key, ownerid=ownerid, app_name=app_name, uses=lic.get("uses",0)+1, hwid=hwid if hwid_lock and not lic.get("hwid") else lic.get("hwid"))
@@ -1110,6 +1190,60 @@ async def list_sessions_paginated(app_name: str, ownerid: str, skip: int = 0, li
             if limit: q = q.limit(limit)
             res = await db.execute(q)
             return [{"token": s.token[:16]+"...", "hwid": s.hwid, "ip": s.ip, "created_at": s.created_at, "validated": s.validated} for s in res.scalars().all()]
+
+# ---------- Shared Unlink (Bug 3) ----------
+from typing import Literal
+
+async def unlink_discord_account(discord_id: str, initiated_by: Literal["web", "discord"] = "discord") -> tuple[bool, str]:
+    """
+    Single shared unlink logic for both bot /disconnect and website Disconnect.
+    - Clears discord_id + linked_at from clients
+    - Invalidates any pending unused link_codes for that ownerid
+    - Logs via webhook with initiated_by for audit
+    - Owner Panel access is dynamic per-request (is_owner_discord), so no cache revoke needed
+    Returns (ok, message)
+    """
+    discord_id = str(discord_id).strip()
+    if not discord_id:
+        return False, "Missing discord_id"
+    from api.mongo import get_mongo
+    m = get_mongo()
+    client = await m.clients.find_one({"discord_id": discord_id})
+    if not client:
+        return False, "Not linked — no account found for this Discord"
+    ownerid = client.get("ownerid")
+    email = client.get("email", "unknown")
+    # Clear discord_id
+    try:
+        res = await m.clients.update_one({"_id": client["_id"]}, {"$unset": {"discord_id": "", "linked_at": ""}})
+        if res.modified_count == 0 and not client.get("discord_id"):
+            return False, "Already disconnected"
+    except Exception as e:
+        return False, f"DB error: {e}"
+    # Invalidate pending unused link codes for this ownerid
+    try:
+        await m.link_codes.update_many(
+            {"ownerid": ownerid, "used": False},
+            {"$set": {"used": True, "used_at": utcnow(), "invalidated_by_unlink": True, "initiated_by": initiated_by}}
+        )
+    except Exception:
+        pass
+    # Audit log with initiated_by
+    try:
+        from common.webhook import log_client
+        await log_client(
+            f"Disconnect ({initiated_by})",
+            discord_id,
+            f"unlinked {email} ownerid {ownerid} via {initiated_by} — discord_id {discord_id} cleared, pending codes invalidated"
+        )
+    except Exception:
+        pass
+    # Extra console log
+    try:
+        from common.console import success as _succ
+        _succ(f"Unlinked discord {discord_id} ownerid {ownerid} via {initiated_by}")
+    except: pass
+    return True, f"Unlinked Discord {discord_id} from {email} ownerid {ownerid} (via {initiated_by})"
 
 # ---------- Blacklist ----------
 async def is_blacklisted_mongo(app_name: str, ownerid: str, hwid: str | None, ip: str | None) -> bool:

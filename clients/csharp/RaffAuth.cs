@@ -77,7 +77,7 @@ namespace RaffAuthSDK
         }
 
         public static string checksumHost(){ try{ return checksum(Process.GetCurrentProcess().MainModule.FileName);}catch{ return "";}}
-        public static string checksum(string file){ try{ if(!File.Exists(file)) return ""; using var md=MD5.Create(); using var fs=File.OpenRead(file){ return BitConverter.ToString(md.ComputeHash(fs)).Replace("-","").ToLowerInvariant();}}catch{ return "";}}
+        public static string checksum(string file){ try{ if(!File.Exists(file)) return ""; using var md=MD5.Create(); using var fs=File.OpenRead(file); return BitConverter.ToString(md.ComputeHash(fs)).Replace("-","").ToLowerInvariant(); }catch{ return "";}}
 
         // ---------- init ----------
         public async Task<bool> Init()
@@ -278,6 +278,58 @@ namespace RaffAuthSDK
             var url=$"{apiUrl}/api/v1/{name}/webhook"; var payload=new { webid=webid, param=param, body=bodyP, conttype=conttype, session_token=SessionToken, ownerid=ownerid};
             var res=await http.PostAsync(url, new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")); var body=await res.Content.ReadAsStringAsync(); var doc=JsonDocument.Parse(body); bool ok=false; try{ok=doc.RootElement.GetProperty("success").GetBoolean();}catch{} if(res.IsSuccessStatusCode && ok && doc.RootElement.TryGetProperty("response", out var r)) return r.GetString();
             throw new RaffAuthException($"webhook: {body}");
+        }
+
+        // ---------- Chat (Phase 1) ----------
+        public class ChatMsg { public string sender { get; set; } public string message { get; set; } public string timestamp { get; set; } }
+        public async Task<bool> chatsend(string message, string channel){
+            CheckInit(); if(string.IsNullOrEmpty(SessionToken)) throw new RaffAuthException("Not logged in");
+            var url=$"{apiUrl}/api/v1/{name}/chatsend"; var payload=new { channel=channel, message=message, session_token=SessionToken, ownerid=ownerid};
+            var res=await http.PostAsync(url, new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")); var body=await res.Content.ReadAsStringAsync(); var doc=JsonDocument.Parse(body); bool ok=false; try{ ok=doc.RootElement.GetProperty("success").GetBoolean();}catch{} if(res.IsSuccessStatusCode && ok) return true;
+            throw new RaffAuthException($"chatsend failed: {body}");
+        }
+        public async Task<List<ChatMsg>> chatget(string channel){
+            CheckInit(); if(string.IsNullOrEmpty(SessionToken)) throw new RaffAuthException("Not logged in");
+            var url=$"{apiUrl}/api/v1/{name}/chatget"; var payload=new { channel=channel, session_token=SessionToken, ownerid=ownerid};
+            var res=await http.PostAsync(url, new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")); var body=await res.Content.ReadAsStringAsync(); var doc=JsonDocument.Parse(body); bool ok=false; try{ ok=doc.RootElement.GetProperty("success").GetBoolean();}catch{} if(res.IsSuccessStatusCode && ok){
+                var list=new List<ChatMsg>();
+                if(doc.RootElement.TryGetProperty("messages", out var msgs) && msgs.ValueKind==JsonValueKind.Array){
+                    foreach(var m in msgs.EnumerateArray()){
+                        list.Add(new ChatMsg{ sender=m.TryGetProperty("sender", out var s)?s.GetString():"", message=m.TryGetProperty("message", out var mm)?mm.GetString():"", timestamp=m.TryGetProperty("timestamp", out var t)?t.GetString():"" });
+                    }
+                }
+                return list;
+            }
+            throw new RaffAuthException($"chatget failed: {body}");
+        }
+
+        // ---------- Account helpers ----------
+        public async Task<bool> changeUsername(string newUsername){
+            CheckInit(); if(string.IsNullOrEmpty(SessionToken)) throw new RaffAuthException("Not logged in");
+            var url=$"{apiUrl}/api/v1/{name}/changeUsername"; var payload=new { session_token=SessionToken, newUsername=newUsername, ownerid=ownerid};
+            var res=await http.PostAsync(url, new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")); var body=await res.Content.ReadAsStringAsync(); var doc=JsonDocument.Parse(body); bool ok=false; try{ok=doc.RootElement.GetProperty("success").GetBoolean();}catch{} if(res.IsSuccessStatusCode && ok) return true;
+            throw new RaffAuthException($"changeUsername failed: {body}");
+        }
+        public class OnlineUser { public string credential { get; set; } public string hwid { get; set; } public string ip { get; set; } }
+        public async Task<List<OnlineUser>> fetchOnline(){
+            CheckInit();
+            var url=$"{apiUrl}/api/v1/{name}/fetchOnline"; var payload=new { session_token=SessionToken, ownerid=ownerid};
+            var res=await http.PostAsync(url, new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")); var body=await res.Content.ReadAsStringAsync(); var doc=JsonDocument.Parse(body); bool ok=false; try{ok=doc.RootElement.GetProperty("success").GetBoolean();}catch{} if(res.IsSuccessStatusCode && ok){
+                var list=new List<OnlineUser>();
+                if(doc.RootElement.TryGetProperty("users", out var arr) && arr.ValueKind==JsonValueKind.Array){
+                    foreach(var u in arr.EnumerateArray()) list.Add(new OnlineUser{ credential=u.TryGetProperty("credential", out var c)?c.GetString():"", hwid=u.TryGetProperty("hwid", out var h)?h.GetString():"", ip=u.TryGetProperty("ip", out var ip)?ip.GetString():"" });
+                }
+                return list;
+            }
+            throw new RaffAuthException($"fetchOnline failed: {body}");
+        }
+
+        // Optional: forgot
+        public async Task<bool> forgot(string username,string email){
+            CheckInit();
+            var url=$"{apiUrl}/api/v1/{name}/forgot"; var payload=new { username=username, email=email, ownerid=ownerid};
+            var res=await http.PostAsync(url, new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")); var body=await res.Content.ReadAsStringAsync(); var doc=JsonDocument.Parse(body); bool ok=false; try{ok=doc.RootElement.GetProperty("success").GetBoolean();}catch{} if(res.IsSuccessStatusCode && ok) return true;
+            throw new RaffAuthException($"forgot failed: {body}");
         }
     }
 

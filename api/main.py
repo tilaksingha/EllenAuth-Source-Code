@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from config import settings
 from api.mongo import init_mongo
-from api.routes import seller, customer, web_auth
+from api.routes import seller, customer, web_auth, discord_link, owner, security
 from common.console import print_banner, print_panel, info, success, warn, step, GRAY, WHITE, RESET, CYAN, GREEN
 
 @asynccontextmanager
@@ -27,6 +27,60 @@ async def lifespan(app: FastAPI):
     step(3,3, "Loading routes seller+customer", "ok")
     success(f"API ready at http://{settings.api_host}:{settings.api_port}  docs /docs")
     print_panel(settings.api_host, settings.api_port, settings.is_mongo, settings.discord_token)
+    # --- Bug 1 debug: print real route table to verify POST /api/discord/link-code ---
+    try:
+        from common.console import info as _info
+        _info("Route table:")
+        def _all_routes():
+            collected = []
+            for r in app.routes:
+                if hasattr(r, "original_router"):
+                    orig = getattr(r, "original_router", None)
+                    if orig and hasattr(orig, "routes"):
+                        for sub in orig.routes:
+                            collected.append(sub)
+                    else:
+                        collected.append(r)
+                else:
+                    collected.append(r)
+            # Also include app.router.routes that may be resolved differently
+            try:
+                for r in app.router.routes:
+                    if hasattr(r, "original_router"):
+                        orig = getattr(r, "original_router", None)
+                        if orig and hasattr(orig, "routes"):
+                            for sub in orig.routes:
+                                if sub not in collected:
+                                    collected.append(sub)
+                    else:
+                        if r not in collected:
+                            collected.append(r)
+            except: pass
+            return collected
+        all_r = _all_routes()
+        for r in all_r:
+            try:
+                path = getattr(r, "path", str(r))
+                methods = getattr(r, "methods", None)
+                if methods:
+                    _info(f"  {','.join(sorted(methods))} {path}")
+                else:
+                    _info(f"  {path}")
+            except: pass
+        # Verify canonical
+        has = any(getattr(r, "path", "") == "/api/discord/link-code" and "POST" in (getattr(r, "methods", set()) or []) for r in all_r)
+        if has:
+            success("Verified: POST /api/discord/link-code is registered")
+        else:
+            warn("Missing: POST /api/discord/link-code NOT in route table — check prefix/include_router")
+        # Ensure duplicate removed
+        has_old = any(getattr(r, "path", "") == "/api/web/link-code/generate" for r in all_r)
+        if has_old:
+            warn("Duplicate still present: /api/web/link-code/generate should be removed (kept canonical /api/discord/link-code)")
+        else:
+            _info("Verified duplicate removed: /api/web/link-code/generate gone, only canonical remains")
+    except Exception as e:
+        warn(f"Route table log failed: {e}")
     yield
     info("API shutdown")
 
@@ -46,9 +100,33 @@ async def root(): return {"name": "ELLEN AUTH", "project": "Project Raff", "vers
 @app.get("/health", tags=["health"])
 async def health(): return {"status": "ok", "mongo": settings.is_mongo}
 
+@app.get("/debug/routes", tags=["debug"])
+async def debug_routes():
+    # Collect effective routes including included routers
+    collected = []
+    for r in app.routes:
+        if hasattr(r, "original_router"):
+            orig = getattr(r, "original_router", None)
+            if orig and hasattr(orig, "routes"):
+                for sub in orig.routes:
+                    collected.append(sub)
+            else:
+                collected.append(r)
+        else:
+            collected.append(r)
+    out = []
+    for r in collected:
+        path = getattr(r, "path", str(r))
+        methods = list(getattr(r, "methods", []) or [])
+        out.append({"path": path, "methods": methods, "name": getattr(r, "name", "")})
+    return {"routes": out, "count": len(out)}
+
 app.include_router(seller.router)
 app.include_router(customer.router)
 app.include_router(web_auth.router)
+app.include_router(discord_link.router)
+app.include_router(owner.router)
+app.include_router(security.router)
 
 @app.exception_handler(Exception)
 async def global_handler(request: Request, exc: Exception):

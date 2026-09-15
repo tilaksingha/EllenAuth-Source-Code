@@ -740,9 +740,50 @@ namespace EllenAuth
         public response_class response = new response_class();
         public class response_class { public bool success { get; set; } public string message { get; set; } public string sessionid { get; set; } }
 
-        // Stubs for chat parity (if app uses messaging, seller can enable via variables; DLL safe no HttpListener)
-        public List<msg> chatget(string channel) { throw new NotImplementedException("chatget — create seller variable per channel or use webhook instead (DLL-safe)"); }
-        public bool chatsend(string msg, string channel) { throw new NotImplementedException("chatsend — use webhook/variable instead"); }
+        // ---------- In-App Chat (Phase 1) — real implementation ----------
+        public class ChatMsg { public string sender { get; set; } public string message { get; set; } public string timestamp { get; set; } }
+        public async Task<bool> chatsendAsync(string message, string channel)
+        {
+            CheckInit(); if (string.IsNullOrEmpty(SessionToken)) throw new EllenAuthException("Not logged in for chatsend");
+            if (string.IsNullOrWhiteSpace(channel)) channel = "general";
+            var url = $"{apiUrl}/api/v1/{name}/chatsend";
+            var payload = new Dictionary<string, object> { ["session_token"] = SessionToken, ["channel"] = channel, ["message"] = message, ["ownerid"] = ownerid };
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            var dict = json.Deserialize<Dictionary<string, object>>(body);
+            if (res.IsSuccessStatusCode && ExtractBool(dict, body, "success")) { response.success = true; response.message = "Message sent"; return true; }
+            throw new EllenAuthException($"chatsend failed: {ExtractString(dict, "message") ?? body}");
+        }
+        public bool chatsend(string message, string channel) => chatsendAsync(message, channel).GetAwaiter().GetResult();
+        public async Task<List<ChatMsg>> chatgetAsync(string channel)
+        {
+            CheckInit(); if (string.IsNullOrEmpty(SessionToken)) throw new EllenAuthException("Not logged in for chatget");
+            if (string.IsNullOrWhiteSpace(channel)) channel = "general";
+            var url = $"{apiUrl}/api/v1/{name}/chatget";
+            var payload = new Dictionary<string, object> { ["session_token"] = SessionToken, ["channel"] = channel, ["ownerid"] = ownerid };
+            var bodyJson = json.Serialize(payload);
+            var res = await http.PostAsync(url, new StringContent(bodyJson, Encoding.UTF8, "application/json"));
+            var body = await res.Content.ReadAsStringAsync();
+            var dict = json.Deserialize<Dictionary<string, object>>(body);
+            if (res.IsSuccessStatusCode && ExtractBool(dict, body, "success"))
+            {
+                var list = new List<ChatMsg>();
+                if (dict != null && dict.TryGetValue("messages", out var m) && m is System.Collections.ArrayList al)
+                {
+                    foreach (var item in al) if (item is Dictionary<string, object> d) list.Add(new ChatMsg { sender = d.TryGetValue("sender", out var s) ? s?.ToString() : "", message = d.TryGetValue("message", out var mm) ? mm?.ToString() : "", timestamp = d.TryGetValue("timestamp", out var t) ? t?.ToString() : "" });
+                }
+                else if (dict != null && dict.TryGetValue("messages", out var m2) && m2 is object[] oa)
+                {
+                    foreach (var item in oa) if (item is Dictionary<string, object> d) list.Add(new ChatMsg { sender = d.TryGetValue("sender", out var s) ? s?.ToString() : "", message = d.TryGetValue("message", out var mm) ? mm?.ToString() : "" });
+                }
+                response.success = true; return list;
+            }
+            throw new EllenAuthException($"chatget failed: {ExtractString(dict, "message") ?? body}");
+        }
+        public List<ChatMsg> chatget(string channel) => chatgetAsync(channel).GetAwaiter().GetResult();
+        // Legacy aliases for KeyAuth parity (different signatures)
+        public List<msg> chatget_old_alias(string channel) => new List<msg>();
         // Button parity: old KeyAuth button(string) used HttpListener to wait for website click — not DLL-safe, use webhook instead
         public void button(string name) { throw new NotImplementedException("button() uses HttpListener (not DLL-safe). Use webhook()/log() instead for DLL."); }
     }

@@ -49,34 +49,49 @@ async def resolve_app(app_name: str, ownerid: str | None = None, secret: str | N
 
 @router.post("/{app_name}/init")
 async def init_app(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
-    # Ellen DLL / EXE / Web / APK parity: stateless HTTP init, no file DB. Accepts KeyAuth-style extras (hash, enckey) but ignores them (DLL uses Process.MainModule.FileName hash, we don't enforce).
     secret = payload.get("secret") or payload.get("enckey") or x_app_secret
     # enckey in KeyAuth is "iv - secret" where secret is last 64 chars: secret.split('-')[-1] if '-' in secret
     if secret and "-" in secret and len(secret) > 65:
-        # iv_key() Guid(16) + "-" + secret64 -> extract secret
         secret = secret.split("-")[-1]
     ownerid = payload.get("ownerid") or payload.get("owner_id") or x_owner_id
     version = payload.get("version") or payload.get("ver") or payload.get("Version")
     if not version: raise HTTPException(status_code=400, detail="version required")
-    # hash is optional — in DLL mode it's host EXE hash via Process.MainModule.FileName, not Assembly.Location; we log but don't enforce
     client_hash = payload.get("hash")
     client_enckey = payload.get("enckey")
     client_hwid = payload.get("hwid")
-    # For compatibility, if ownerid missing but hash/enckey present, try resolve via secret only
     try:
         app = await resolve_app(app_name, ownerid, secret)
     except HTTPException as e:
         await log_auth("Init Failed", ownerid or "unknown", app_name, f"version {version} hash {bool(client_hash)} err {e.detail}", success_flag=False)
         raise
+    # Phase 1: Maintenance / pause mode (additive, preserves enabled check in resolve_app)
+    if app.get("paused"):
+        return {"success": False, "message": app.get("pause_message") or "Application is paused by developer.", "paused": True}
     if version != app.get("version"):
         await log_auth("Init Version Mismatch", ownerid or app.get("ownerid",""), app_name, f"server {app.get('version')} client {version} hash {client_hash[:8] if client_hash else 'none'}", success_flag=False)
-        return {"success": False, "message": f"Version mismatch. Server {app.get('version')} Client {version}", "data": {"server_version": app.get("version")}}
-    # DLL-safe: no local file write, just memory session. Return sessionid like KeyAuth does (regex "sessionid")
+        return {"success": False, "message": f"Version mismatch. Server {app.get('version')} Client {version}", "data": {"server_version": app.get("version"), "downloadLink": app.get("download_link", "")}}
+    # Phase 1: Optional strict hash check if app_hash is configured
+    if app.get("app_hash") and client_hash:
+        if client_hash.lower() != app.get("app_hash", "").lower():
+            clog_warn(f"Init hash mismatch {app_name} client {client_hash[:8]} vs server {app.get('app_hash')[:8]}")
+            # Log only; do not block unless you want strict mode (additive)
+            # To enforce strictly, uncomment next line:
+            # return {"success": False, "message": "Hash mismatch. Binary integrity check failed.", "hash_mismatch": True}
     sessionid = secrets.token_urlsafe(32)
     clog_success(f"Init {app_name} ownerid {ownerid} version {version} ip {request.client.host if request.client else ''} hash {client_hash[:8] if client_hash else 'none'}")
     await log_auth("Init", ownerid or app.get("ownerid",""), app_name, f"version {version} hash {client_hash[:8] if client_hash else 'none'} enckey {bool(client_enckey)}", success_flag=True)
-    # Include both 'sessionid' (KeyAuth compat regex) and 'sessionToken' / 'data' for EllenAuth
-    return {"success": True, "message": "Application initialized", "sessionid": sessionid, "sessionToken": sessionid, "data": {"app": app["name"], "ownerid": app["ownerid"], "version": app["version"], "hwid_lock": app.get("hwid_lock"), "init_token": sessionid}}
+    # Additive signing: if client supplied enckey, include X-Signature helper value in data (plain clients ignore)
+    resp_data = {"app": app["name"], "ownerid": app["ownerid"], "version": app["version"], "hwid_lock": app.get("hwid_lock"), "init_token": sessionid, "downloadLink": app.get("download_link", "")}
+    # Include both 'sessionid' (KeyAuth compat) and 'sessionToken' / 'data'
+    resp = {"success": True, "message": "Application initialized", "sessionid": sessionid, "sessionToken": sessionid, "data": resp_data}
+    # Optional additive HMAC if enckey present (client can verify via generate_response_signature)
+    if client_enckey and secret:
+        try:
+            from common.crypto import generate_response_signature
+            sig = generate_response_signature(secret, resp_data)
+            resp["signature"] = sig
+        except: pass
+    return resp
 
 @router.post("/{app_name}/license")
 async def license_auth(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
@@ -189,20 +204,20 @@ async def get_user_var(app_name: str, payload: dict, request: Request, x_owner_i
 
 @router.post("/{app_name}/fetchStats")
 async def fetch_stats(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
-    # parity with EllenAuth fetchStats — requires valid init (ownerid/secret) but no session
     ownerid = payload.get("ownerid") or x_owner_id
     secret = payload.get("secret") or x_app_secret
     app = await resolve_app(app_name, ownerid, secret)
+    dl = app.get("download_link", "") or ""
+    panel = f"https://yourdomain.com/panel/{app.get('ownerid')}" if app.get("ownerid") else ""
     if settings.is_mongo:
         from api.mongo import get_mongo
         m = get_mongo()
         numUsers = await m.users.count_documents({"app_name": app_name, "ownerid": app["ownerid"]})
         numKeys = await m.licenses.count_documents({"app_name": app_name, "ownerid": app["ownerid"]})
-        # online = sessions validated and not expired
         online = await m.sessions.count_documents({"app_name": app_name, "ownerid": app["ownerid"], "validated": True})
-        return {"success": True, "message": "Stats fetched", "appinfo": {"numUsers": str(numUsers), "numOnlineUsers": str(online), "numKeys": str(numKeys), "version": app["version"], "customerPanelLink": "", "downloadLink": ""}}
+        return {"success": True, "message": "Stats fetched", "appinfo": {"numUsers": str(numUsers), "numOnlineUsers": str(online), "numKeys": str(numKeys), "version": app["version"], "customerPanelLink": panel, "downloadLink": dl}}
     else:
-        return {"success": True, "message": "Stats fetched", "appinfo": {"numUsers": "0", "numOnlineUsers": "0", "numKeys": "0", "version": app["version"]}}
+        return {"success": True, "message": "Stats fetched", "appinfo": {"numUsers": "0", "numOnlineUsers": "0", "numKeys": "0", "version": app["version"], "customerPanelLink": panel, "downloadLink": dl}}
 
 @router.post("/{app_name}/session/validate")
 async def validate_session(app_name: str, payload: dict, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
@@ -230,8 +245,12 @@ async def check_blacklist(app_name: str, payload: dict, request: Request, x_owne
 @router.post("/{app_name}/register")
 async def register(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
     # Requires username, pass, key, hwid, ownerid, secret — key's subscription determines user's subscription, hwid_lock true by default (per-key)
+    # Task 1: also require expires_at (422 if missing, null/"0" = lifetime, ISO-8601 otherwise)
     username = payload.get("username"); password = payload.get("pass") or payload.get("password"); key = payload.get("key"); hwid = payload.get("hwid"); ownerid = payload.get("ownerid") or x_owner_id
     if not all([username, password, key, hwid]): raise HTTPException(status_code=400, detail="username, pass, key, hwid required")
+    if "expires_at" not in payload:
+        raise HTTPException(status_code=422, detail="expires_at required (null or '0' for lifetime, or ISO-8601 datetime)")
+    expires_at_raw = payload.get("expires_at")
     app = await resolve_app(app_name, ownerid, x_app_secret)
     ip = request.client.host if request.client else "unknown"
     if request.headers.get("X-Forwarded-For"):
@@ -241,7 +260,7 @@ async def register(app_name: str, payload: dict, request: Request, x_owner_id: s
         raise HTTPException(status_code=403, detail="HWID or IP blacklisted")
     try:
         # Use helper that handles subscription inheritance from license + hwid_lock true
-        doc = await register_user_via_key(app_name, app["ownerid"], username, password, key, hwid, ip)
+        doc = await register_user_via_key(app_name, app["ownerid"], username, password, key, hwid, ip, expires_at=expires_at_raw)
     except ValueError as ve:
         # Log failure without blocking response (fire-and-forget)
         try:
@@ -258,7 +277,8 @@ async def register(app_name: str, payload: dict, request: Request, x_owner_id: s
         # Also log to console immediately (sync)
         clog_success(f"Register API {app_name} user {username} key {key[:10]}...")
     except: pass
-    return {"success": True, "message": "Registered", "session_token": token, "info": {"username": username, "subscription": doc.get("subscription","default"), "level": doc.get("level",1), "hwid": hwid}}
+    exp_iso = doc.get("expires_at").isoformat() if doc.get("expires_at") else None
+    return {"success": True, "message": "Registered", "session_token": token, "info": {"username": username, "subscription": doc.get("subscription","default"), "level": doc.get("level",1), "hwid": hwid, "expires_at": exp_iso}}
 
 @router.post("/{app_name}/login")
 async def login(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
@@ -286,6 +306,16 @@ async def login(app_name: str, payload: dict, request: Request, x_owner_id: str 
                 asyncio.create_task(log_auth("Login Blocked (API)", ownerid or app["ownerid"], app_name, f"user {username} banned", success_flag=False))
             except: pass
             raise HTTPException(status_code=403, detail="User banned")
+        # Task 1: expiry check — mirror license pattern (customer.py:105-108)
+        if is_expired(user.get("expires_at")):
+            try:
+                await get_mongo()["users"].update_one({"_id": user["_id"]}, {"$set": {"status": "expired"}})
+            except: pass
+            try:
+                import asyncio
+                asyncio.create_task(log_auth("Login Expired (API)", ownerid or app["ownerid"], app_name, f"user {username} expired", success_flag=False))
+            except: pass
+            raise HTTPException(status_code=403, detail="User expired")
         # per-user hwid_lock true by default (via register) — respect user field else app fallback
         hwid_lock = user.get("hwid_lock", True)
         if hwid_lock:
@@ -307,7 +337,8 @@ async def login(app_name: str, payload: dict, request: Request, x_owner_id: str 
             asyncio.create_task(log_auth("Login (API)", ownerid or app["ownerid"], app_name, f"user {username} hwid {hwid[:12]}... ip {ip}", success_flag=True))
             clog_success(f"Login API {app_name} user {username}")
         except: pass
-        return {"success": True, "message": "Login successful", "session_token": token, "expires_at": expires.isoformat(), "info": {"username": username, "subscription": user.get("subscription","default"), "level": user.get("level",1), "hwid": hwid, "ip": ip, "expires_at": expires.isoformat()}}
+        user_exp_iso = user.get("expires_at").isoformat() if user.get("expires_at") else None
+        return {"success": True, "message": "Login successful", "session_token": token, "expires_at": expires.isoformat(), "info": {"username": username, "subscription": user.get("subscription","default"), "level": user.get("level",1), "hwid": hwid, "ip": ip, "expires_at": expires.isoformat(), "user_expires_at": user_exp_iso, "status": user.get("status","active")}}
     else:
         raise HTTPException(status_code=501, detail="Login requires Mongo")
 
@@ -441,6 +472,92 @@ async def fetch_online(app_name: str, payload: dict, request: Request, x_owner_i
 async def check_blacklist_alias(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
     """Alias for /check-blacklist (KeyAuth naming: checkblack) — works in DLL/Web/APK stateless."""
     return await check_blacklist(app_name, payload, request, x_owner_id, x_app_secret)
+
+# ---------- In-App Chat (Phase 1) ----------
+import re as _re
+_chat_rate: dict[str, list[datetime]] = {}
+_chat_channel_re = _re.compile(r"^[A-Za-z0-9_]{1,32}$")
+
+@router.post("/{app_name}/chatsend")
+async def chat_send(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
+    """Phase 1: In-App Chat send — requires valid session, rate limited 5 per 10s."""
+    token = payload.get("session_token") or payload.get("sessionid") or payload.get("sessionToken")
+    channel = (payload.get("channel") or "general").strip()
+    message = payload.get("message") or payload.get("msg") or ""
+    ownerid = payload.get("ownerid") or x_owner_id
+    if not token: raise HTTPException(status_code=401, detail="session_token required")
+    if not _chat_channel_re.match(channel): raise HTTPException(status_code=400, detail="channel 1-32 chars alphanumeric + _")
+    if not isinstance(message, str) or not 1 <= len(message) <= 500: raise HTTPException(status_code=400, detail="message 1-500 chars")
+    app = await resolve_app(app_name, ownerid, x_app_secret)
+    sess = await get_session(token, app_name, app["ownerid"])
+    if not sess or not sess.get("validated") or is_expired(sess.get("expires_at")):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    # Rate limit 5 per 10s per token
+    now = datetime.now(timezone.utc)
+    lst = _chat_rate.get(token, [])
+    lst = [t for t in lst if (now - t).total_seconds() < 10]
+    if len(lst) >= 5:
+        raise HTTPException(status_code=429, detail="Rate limited: 5 messages per 10 seconds")
+    lst.append(now); _chat_rate[token] = lst
+    sender = sess.get("username") or sess.get("hwid") or sess.get("ip") or "unknown"
+    # Try to resolve better sender (username from users by hwid)
+    if not sess.get("username") and sess.get("hwid") and settings.is_mongo:
+        try:
+            from api.mongo import get_mongo
+            u = await get_mongo()["users"].find_one({"hwid": sess.get("hwid"), "app_name": app_name, "ownerid": app["ownerid"]})
+            if u: sender = u.get("username") or sender
+        except: pass
+    sender = str(sender)[:64]
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        await get_mongo()["chats"].insert_one({"app_name": app_name, "ownerid": app["ownerid"], "channel": channel, "sender": sender, "message": message, "created_at": now})
+    else:
+        from api.database import AsyncSessionLocal
+        from api.models import Chat, Application
+        from sqlalchemy import select
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == app["ownerid"]))
+            app_obj = res.scalar_one_or_none()
+            if not app_obj: raise HTTPException(status_code=404, detail="App not found")
+            chat = Chat(app_id=app_obj.id, ownerid=app["ownerid"], channel=channel, sender=sender, message=message, created_at=now)
+            db.add(chat); await db.commit()
+    return {"success": True, "message": "Message sent"}
+
+@router.post("/{app_name}/chatget")
+async def chat_get(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):
+    """Phase 1: In-App Chat fetch — requires valid session."""
+    token = payload.get("session_token") or payload.get("sessionid") or payload.get("sessionToken")
+    channel = (payload.get("channel") or "general").strip()
+    limit = payload.get("limit") or payload.get("count") or 50
+    try: limit = int(limit)
+    except: limit = 50
+    limit = max(1, min(limit, 100))
+    ownerid = payload.get("ownerid") or x_owner_id
+    if not token: raise HTTPException(status_code=401, detail="session_token required")
+    if not _chat_channel_re.match(channel): raise HTTPException(status_code=400, detail="channel 1-32 alphanumeric")
+    app = await resolve_app(app_name, ownerid, x_app_secret)
+    sess = await get_session(token, app_name, app["ownerid"])
+    if not sess or not sess.get("validated") or is_expired(sess.get("expires_at")):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    if settings.is_mongo:
+        from api.mongo import get_mongo
+        cur = get_mongo()["chats"].find({"app_name": app_name, "ownerid": app["ownerid"], "channel": channel}).sort("created_at", -1).limit(limit)
+        docs = await cur.to_list(length=limit)
+        msgs = [{"sender": d.get("sender"), "message": d.get("message"), "timestamp": d.get("created_at").isoformat() if d.get("created_at") else None} for d in reversed(docs)]
+        return {"success": True, "messages": msgs, "count": len(msgs), "channel": channel}
+    else:
+        from api.database import AsyncSessionLocal
+        from api.models import Chat, Application
+        from sqlalchemy import select
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(Application).where(Application.name == app_name, Application.owner_id == app["ownerid"]))
+            app_obj = res.scalar_one_or_none()
+            if not app_obj: return {"success": True, "messages": [], "count": 0}
+            q = select(Chat).where(Chat.app_id == app_obj.id, Chat.channel == channel).order_by(Chat.created_at.desc()).limit(limit)
+            res2 = await db.execute(q)
+            docs = list(reversed(res2.scalars().all()))
+            msgs = [{"sender": d.sender, "message": d.message, "timestamp": d.created_at.isoformat() if d.created_at else None} for d in docs]
+            return {"success": True, "messages": msgs, "count": len(msgs), "channel": channel}
 
 @router.post("/{app_name}/log")
 async def add_log(app_name: str, payload: dict, request: Request, x_owner_id: str | None = Header(None, alias="X-Owner-Id"), x_app_secret: str | None = Header(None, alias="X-App-Secret")):

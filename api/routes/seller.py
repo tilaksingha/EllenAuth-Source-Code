@@ -80,7 +80,7 @@ async def create_with_owner(payload: dict, owner_id: str = Query(..., descriptio
 @router.post("/keys/create")
 async def create_keys(payload: dict, seller_app: dict = Depends(require_seller)):
     # payload: amount, level, duration_days, note, prefix, subscription (optional)
-    amount = payload.get("amount", 1); level = payload.get("level", 1); duration_days = payload.get("duration_days", 30); note = payload.get("note"); prefix = payload.get("prefix"); subscription = payload.get("subscription")
+    amount = payload.get("amount", 1); level = payload.get("level", 0); duration_days = payload.get("duration_days", 30); note = payload.get("note"); prefix = payload.get("prefix"); subscription = payload.get("subscription")
     if not 1 <= amount <= 100: raise HTTPException(status_code=400, detail="1-99990")
     ownerid = seller_app["ownerid"]; app_name = seller_app["name"]
     # Check limits for this seller's client
@@ -142,11 +142,11 @@ async def reset(payload: dict, seller_app: dict = Depends(require_seller)):
 
 @router.post("/subscriptions/create")
 async def sub_create(payload: dict, seller_app: dict = Depends(require_seller)):
-    name = payload.get("name"); level = payload.get("level", 1)
+    name = payload.get("name"); level = payload.get("level", 0)
     if not name: raise HTTPException(status_code=400, detail="name required")
     try:
         level = int(level)
-    except: raise HTTPException(status_code=400, detail="level 1-9999")
+    except: raise HTTPException(status_code=400, detail="level 0-9999")
     from api.helpers import create_subscription
     try:
         sub = await create_subscription(seller_app["ownerid"], name, level, created_by=seller_app.get("discord_owner_id"))

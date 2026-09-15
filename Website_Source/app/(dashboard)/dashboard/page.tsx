@@ -1,12 +1,72 @@
 "use client";
-import { useEffect, useState } from "react";
-import { motion } from "framer-motion";
-import { AppWindow, Key, Users, Layers, ExternalLink, Copy, Check, Shield, Zap, BookOpen, ArrowRight, AlertCircle, Loader2, Eye, EyeOff, Unlink, Sliders } from "lucide-react";
+import { useEffect, useState, useRef } from "react";
+import { motion, AnimatePresence, useInView } from "framer-motion";
+import { AppWindow, Key, Users, Layers, ExternalLink, Copy, Check, Shield, Zap, BookOpen, ArrowRight, AlertCircle, Loader2, Eye, EyeOff, Unlink, Sliders, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useToast } from "../../../components/Toast";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { OriginError } from "../../../components/OriginError";
 import { isApiDownError } from "../../../lib/api";
+
+// Count-up hook for stat values
+function CountUp({ value, duration = 900 }: { value: number | string; duration?: number }) {
+  const [display, setDisplay] = useState(0);
+  const rafRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (typeof value !== "number") return;
+    const start = performance.now();
+    const from = 0;
+    const to = value as number;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3); // easeOutCubic
+      setDisplay(Math.round(from + (to - from) * eased));
+      if (p < 1) rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
+  }, [value, duration]);
+  if (typeof value !== "number") return <>{value}</>;
+  return <>{display}</>;
+}
+
+// Skeleton with shimmer sweep
+function SkeletonCard() {
+  return (
+    <div className="relative overflow-hidden rounded-[14px] bg-[#111113] border border-white/[0.06] p-4 h-[128px] shadow-[0_0_0_1px_rgba(255,255,255,0.03),0_8px_24px_rgba(0,0,0,0.4)]">
+      <div className="absolute inset-0 bg-gradient-to-b from-white/[0.02] to-transparent pointer-events-none" />
+      <div className="relative space-y-3 animate-pulse">
+        <div className="flex justify-between">
+          <div className="w-7 h-7 rounded-[8px] bg-white/[0.04] border border-white/[0.06]" />
+          <div className="w-10 h-4 rounded-full bg-white/[0.04]" />
+        </div>
+        <div className="space-y-2">
+          <div className="w-20 h-2.5 rounded bg-white/[0.04]" />
+          <div className="w-14 h-6 rounded bg-white/[0.06]" />
+          <div className="w-24 h-2 rounded bg-white/[0.03]" />
+        </div>
+      </div>
+      {/* shimmer sweep */}
+      <div className="absolute inset-0 -translate-x-full animate-[shimmer_1.8s_infinite] bg-gradient-to-r from-transparent via-white/[0.05] to-transparent" style={{ backgroundSize: "200% 100%" }} />
+    </div>
+  );
+}
+
+// Empty illustration — small monochrome line-art shield instead of generic icon
+function EmptyWorkspaceIllustration() {
+  return (
+    <div className="relative mx-auto w-14 h-14">
+      <div className="absolute inset-0 rounded-full bg-[#BE123C]/10 blur-[14px]" />
+      <div className="relative w-14 h-14 rounded-full bg-white/[0.04] border border-white/[0.06] flex items-center justify-center shadow-[0_4px_16px_rgba(0,0,0,0.35)]">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" className="text-zinc-500">
+          <path d="M12 3L4.5 7.5V12.5C4.5 16.2 7.1 19.7 12 21C16.9 19.7 19.5 16.2 19.5 12.5V7.5L12 3Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+          <path d="M12 11V15" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+          <circle cx="12" cy="8.5" r="1.2" fill="currentColor" />
+        </svg>
+      </div>
+    </div>
+  );
+}
 
 export default function Overview() {
   const [stats,setStats]=useState<any>(null);
@@ -22,109 +82,47 @@ export default function Overview() {
   useEffect(()=>{
     let cancelled=false;
     async function load(){
-      // 1) Health-first gate: check /api/health before loading dashboard. If down → show full error page only.
-      //    This ensures dashboard opens only when API is live, else error page is shown (no abnormal "—" data).
       try {
         const hCtrl = new AbortController();
         const hT = setTimeout(()=> hCtrl.abort(), 6000);
         const hRes = await fetch(`/api/health`, {cache: "no-store" as any, signal: hCtrl.signal as any}).catch(()=> null);
         clearTimeout(hT);
-        if (hRes && [521,522,523,502,503,504].includes(hRes.status)) {
-          if(!cancelled) { setApiDown(true); setLoading(false); }
-          return;
-        }
-        if (!hRes) {
-          // Network failure on health — API down
-          if(!cancelled) { setApiDown(true); setLoading(false); }
-          return;
-        }
-        // Health 200/401/404 etc. means API process is up — proceed to dashboard.
-        // Any non-gateway status (even 500) is not origin down, so continue.
-      } catch {
-        // Health threw (abort etc.) — treat as not down, let stats/me decide, but don't block dashboard yet
-        // We'll do secondary health confirm later if stats fails
-      }
+        if (hRes && [521,522,523,502,503,504].includes(hRes.status)) { if(!cancelled) { setApiDown(true); setLoading(false); } return; }
+        if (!hRes) { if(!cancelled) { setApiDown(true); setLoading(false); } return; }
+      } catch {}
       let hadNetworkError = false;
-      let statsOk = false;
-      let meOk = false;
       try{
         const token = typeof window!=="undefined" ? localStorage.getItem("raff_token") : null;
-        // Fetch per-user stats (scoped to ownerid) — backend filters by token, not global totals
-        // Only network failure or 521/522/523/502/503/504 means origin down. 401/404/500 are NOT down (API still up).
         try{
           const headers:any = token ? {Authorization:`Bearer ${token}`} : {};
           const res = await fetch(`/api/web/stats`, {headers, cache: "no-store"} as any);
-          if ([521,522,523,502,503,504].includes(res.status)) {
-            hadNetworkError = true;
-          } else if (res.ok) {
-            const s = await res.json().catch(()=>null);
-            if (s && typeof s === "object" && !Array.isArray(s)) {
-              if(!cancelled) setStats(s);
-              statsOk = true;
-            }
-          } else {
-            // 401 (no token), 404, even 500 — API is still up, just auth/server error. Don't mark down.
-            // Only gateway errors above are treated as down.
-          }
-        }catch(e:any){
-          // Network failure (Failed to fetch, ECONNREFUSED) → possible down, need health confirm
-          if (isApiDownError(e) || String(e).toLowerCase().includes("failed to fetch") || String(e).toLowerCase().includes("networkerror") || String(e).toLowerCase().includes("load failed")) hadNetworkError = true;
-        }
+          if ([521,522,523,502,503,504].includes(res.status)) hadNetworkError = true;
+          else if (res.ok) { const s = await res.json().catch(()=>null); if (s && typeof s === "object" && !Array.isArray(s)) { if(!cancelled) setStats(s); } }
+        }catch(e:any){ if (isApiDownError(e) || String(e).toLowerCase().includes("failed to fetch")) hadNetworkError = true; }
         if(token){
           try{
             const r = await fetch(`/api/web/me`, {headers:{Authorization:`Bearer ${token}`}, cache: "no-store"} as any);
-            if ([521,522,523,502,503,504].includes(r.status)) {
-              hadNetworkError = true;
-            } else if(r.ok){
-              const d = await r.json();
-              if(!cancelled) setMe(d);
-              meOk = true;
-            } else {
-              // 401 etc → not down
-            }
-          }catch(e:any){
-            if (isApiDownError(e) || String(e).toLowerCase().includes("failed to fetch")) hadNetworkError = true;
-          }
+            if ([521,522,523,502,503,504].includes(r.status)) hadNetworkError = true;
+            else if(r.ok){ const d = await r.json(); if(!cancelled) setMe(d); }
+          }catch(e:any){ if (isApiDownError(e) || String(e).toLowerCase().includes("failed to fetch")) hadNetworkError = true; }
         }
-        // Confirm with dedicated health endpoint before showing full-page CDN error.
-        // /api/health proxies to FastAPI /health and always returns 200 when API process is up.
-        // This prevents false positive when /api/web/stats returns 401/500 but health is OK.
         if (hadNetworkError) {
           try {
             const hRes = await fetch(`/api/health`, {cache: "no-store"} as any).catch(()=> null);
-            if (hRes && [521,522,523,502,503,504].includes(hRes.status)) {
-              hadNetworkError = true; // gateway down confirmed
-            } else if (hRes && hRes.ok) {
-              // Health returned 200 → API is actually up, the earlier error was not origin down
-              hadNetworkError = false;
-            } else if (hRes && !hRes.ok) {
-              // Health returned 401/404/500 but API still responded → not origin down
-              hadNetworkError = false;
-            } else if (!hRes) {
-              // No response = network failure = still down
-              hadNetworkError = true;
-            }
-          } catch { /* keep hadNetworkError true */ }
+            if (hRes && [521,522,523,502,503,504].includes(hRes.status)) hadNetworkError = true;
+            else if (hRes && hRes.ok) hadNetworkError = false;
+            else if (hRes && !hRes.ok) hadNetworkError = false;
+            else if (!hRes) hadNetworkError = true;
+          } catch {}
         }
       }catch(e:any){
         if (isApiDownError(e)) {
-          // Double-check health before marking down
-          try {
-            const h = await fetch(`/api/health`, {cache: "no-store"} as any).then(r=>r.status).catch(()=> 521);
-            if ([521,522,523,502,503,504].includes(h) || h === 521) hadNetworkError = true;
-            else hadNetworkError = false;
-          } catch { hadNetworkError = true; }
+          try { const h = await fetch(`/api/health`, {cache: "no-store"} as any).then(r=>r.status).catch(()=> 521); if ([521,522,523,502,503,504].includes(h) || h === 521) hadNetworkError = true; else hadNetworkError = false; } catch { hadNetworkError = true; }
         }
       }
-      if(!cancelled){
-        // Only show full-page CDN error when we have confirmed network/gateway failure AND health also down.
-        // If API is online (health 200 or 401), never show error — show dashboard as intended.
-        if (hadNetworkError) setApiDown(true);
-        setLoading(false);
-      }
+      if(!cancelled){ if (hadNetworkError) setApiDown(true); setLoading(false); }
     }
-    load();
-    return ()=>{ cancelled=true; }
+    load(); return ()=>{ cancelled=true; }
   },[]);
 
   const copy = async (text:string, key:string)=>{
@@ -136,199 +134,277 @@ export default function Overview() {
     try{
       const token=localStorage.getItem("raff_token");
       const r=await fetch(`/api/web/disconnect`, {method:"POST", headers:{Authorization:`Bearer ${token}`}});
-      const d=await r.json();
-      if(!r.ok) throw new Error(d.detail||d.message||"Failed");
+      const d=await r.json(); if(!r.ok) throw new Error(d.detail||d.message||"Failed");
       showToast("success","Disconnected! You can relink with /connect");
       setMe((m:any)=> ({...m, discord_id:null, discord_linked:false}));
     }catch(e:any){ showToast("error", e.message); } finally{ setDisconnecting(false); setConfirmOpen(false); }
   };
 
   const statCards = [
-    {k:"Applications", v: stats?.apps ?? "—", icon: AppWindow, href:"/dashboard/apps", color:"from-violet-500/20 to-purple-500/20", desc:"Per workspace"},
-    {k:"Licenses", v: stats?.keys ?? "—", icon: Key, href:"/dashboard/keys", color:"from-emerald-500/20 to-teal-500/20", desc:"Active licenses"},
-    {k:"Users", v: stats?.users ?? "—", icon: Users, href:"/dashboard/users", color:"from-blue-500/20 to-cyan-500/20", desc:"End-users"},
-    {k:"Subscriptions", v: stats?.subs ?? "—", icon: Layers, href:"/dashboard/subs", color:"from-amber-500/20 to-orange-500/20", desc:"Plans"},
+    {k:"Applications", v: stats?.apps ?? "—", icon: AppWindow, href:"/dashboard/apps", desc:"Per workspace"},
+    {k:"Licenses", v: stats?.keys ?? "—", icon: Key, href:"/dashboard/keys", desc:"Active licenses"},
+    {k:"Users", v: stats?.users ?? "—", icon: Users, href:"/dashboard/users", desc:"End-users"},
+    {k:"Subscriptions", v: stats?.subs ?? "—", icon: Layers, href:"/dashboard/subs", desc:"Shared plans"},
   ];
+
+  const container = {
+    hidden: {},
+    show: { transition: { staggerChildren: 0.07, delayChildren: 0.08 } }
+  };
+  const item = {
+    hidden: { opacity: 0, y: 8 },
+    show: { opacity: 1, y: 0, transition: { duration: 0.35, ease: [0.16,1,0.3,1] as any } }
+  };
 
   if(loading){
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-8 w-48 bg-white/5 rounded" />
-        <div className="grid md:grid-cols-4 gap-4">
-          {[1,2,3,4].map(i=> <div key={i} className="h-24 bg-white/5 rounded-xl" />)}
+      <div className="space-y-6 max-w-[1120px]">
+        <div className="h-6 w-36 rounded bg-white/[0.04] animate-pulse" />
+        <motion.div variants={container} initial="hidden" animate="show" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1,2,3,4].map(i=> <motion.div key={i} variants={item}><SkeletonCard /></motion.div>)}
+        </motion.div>
+        <div className="grid lg:grid-cols-[360px_1fr] gap-6">
+          <div className="h-[380px] rounded-[14px] bg-[#111113] border border-white/[0.06] animate-pulse" />
+          <div className="space-y-4">
+            <div className="h-[172px] rounded-[14px] bg-[#111113] border border-white/[0.06] animate-pulse" />
+            <div className="h-[200px] rounded-[14px] bg-[#111113] border border-white/[0.06] animate-pulse" />
+          </div>
         </div>
-        <div className="h-64 bg-white/5 rounded-xl" />
       </div>
     );
   }
 
-  // --- Origin / CDN error: full-page only, no dashboard chrome (matches KeyAuth screenshot) ---
-  // Layout also does full-page when apiLive===false, but this is a fallback for immediate detection
-  // inside the dashboard page itself — use fixed overlay to cover sidebar/top-bar too.
   if(apiDown){
     return (
-      <div className="fixed inset-0 z-[100] bg-black overflow-auto">
+      <div className="fixed inset-0 z-[100] bg-[#09090B] overflow-auto">
         <OriginError onRetry={()=> window.location.reload()} />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 max-w-6xl">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.28 }} className="space-y-6 max-w-[1120px] mx-auto">
       <ConfirmModal open={confirmOpen} title="Unlink Discord?" message="Unlink your Discord? You can relink anytime with /connect in Discord. Your apps and settings will remain." confirmText="Unlink" onConfirm={disconnect} onCancel={()=>setConfirmOpen(false)} />
-      {/* Header */}
+
+      {/* Header — display font, tighter tracking */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
-          <p className="text-sm text-[var(--text)]/60 mt-1">Here’s what’s happening with your workspace.</p>
+          <h1 className="font-display text-[26px] font-bold tracking-tight leading-none text-zinc-100">Welcome back</h1>
+          <p className="text-[13px] leading-5 text-zinc-500 mt-2 tracking-[-0.01em]">Here’s what’s happening with your workspace.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Link href="/dashboard/apps" className="px-4 py-2 rounded-xl bg-white text-black text-sm font-semibold hover:bg-white/90 transition flex items-center gap-1.5">
-            <AppWindow size={14}/> New app
-          </Link>
-          <Link href="/dashboard/keys" className="px-4 py-2 rounded-xl bg-brand hover:bg-brand-dark text-white text-sm font-semibold transition flex items-center gap-1.5">
-            Create keys <ArrowRight size={14}/>
-          </Link>
+          <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} transition={{ duration: 0.15 }}>
+            <Link href="/dashboard/apps" className="h-8 px-3.5 rounded-[10px] bg-white text-zinc-900 text-[13px] font-semibold tracking-[-0.01em] hover:bg-zinc-100 transition flex items-center gap-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
+              <AppWindow size={13}/> New app
+            </Link>
+          </motion.div>
+          <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} transition={{ duration: 0.15 }}>
+            <Link href="/dashboard/keys" className="h-8 px-3.5 rounded-[10px] bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[13px] font-semibold tracking-[-0.01em] transition flex items-center gap-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.2),0_0_20px_rgba(220,38,38,0.15)] hover:shadow-[0_4px_16px_rgba(220,38,38,0.22),0_0_20px_rgba(220,38,38,0.18)]">
+              Create keys <ArrowRight size={13}/>
+            </Link>
+          </motion.div>
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid md:grid-cols-4 gap-4">
-        {statCards.map((c,i)=> (
-          <motion.div key={c.k} initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{delay:i*0.04}} className="glass rounded-xl p-5 relative overflow-hidden group hover:bg-[var(--bg-soft)]/50 transition">
-            <div className={`absolute inset-0 bg-gradient-to-br ${c.color} opacity-0 group-hover:opacity-100 transition`} />
-            <div className="relative">
-              <div className="flex items-center justify-between">
-                <span className="w-8 h-8 rounded-lg bg-[var(--glass)] border border-[var(--border)] flex items-center justify-center"><c.icon size={14} className="text-[var(--text)]/80"/></span>
-                <Link href={c.href} className="text-[11px] text-[var(--text)]/40 hover:text-[var(--text)] flex items-center gap-1">View <ArrowRight size={10}/></Link>
+      {/* Stats — staggered, depth: border white/6 + shadow + gradient */}
+      <motion.div variants={container} initial="hidden" animate="show" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {statCards.map((c)=> (
+          <motion.div key={c.k} variants={item}
+            whileHover={{ y: -2, transition: { duration: 0.15 } }}
+            className="group relative overflow-hidden rounded-[14px] bg-[#111113] border border-white/[0.06] p-4 shadow-[0_0_0_1px_rgba(255,255,255,0.03),0_8px_24px_rgba(0,0,0,0.4)] hover:border-white/[0.09] hover:shadow-[0_8px_28px_rgba(0,0,0,0.5)] transition-all">
+            <div className="absolute inset-0 bg-gradient-to-b from-white/[0.02] to-transparent pointer-events-none" />
+            <div className="relative flex items-start justify-between">
+              <span className="w-8 h-8 rounded-[9px] bg-white/[0.04] border border-white/[0.06] flex items-center justify-center shadow-[0_1px_2px_rgba(0,0,0,0.2)] group-hover:bg-white/[0.06] group-hover:border-white/[0.08] group-hover:shadow-[0_0_12px_rgba(255,255,255,0.04)] transition-all">
+                <c.icon size={14} className="text-zinc-400 group-hover:text-zinc-200" strokeWidth={1.75}/>
+              </span>
+              <Link href={c.href} className="text-[11px] font-medium tracking-wide text-zinc-500 hover:text-zinc-300 flex items-center gap-1 transition">
+                View <ArrowRight size={11} className="opacity-60 group-hover:translate-x-0.5 transition-transform" />
+              </Link>
+            </div>
+            <div className="relative mt-4">
+              <div className="text-[11px] font-medium tracking-wide uppercase text-zinc-500">{c.k}</div>
+              <div className="text-[26px] font-bold tracking-tight leading-none text-zinc-100 mt-1.5 tabular-nums font-sans">
+                {typeof c.v === "number" ? <CountUp value={c.v as number} /> : c.v}
               </div>
-              <div className="text-xs text-[var(--text)]/40 mt-3">{c.k}</div>
-              <div className="text-2xl font-bold mt-0.5">{c.v}</div>
-              <div className="text-[11px] text-[var(--text)]/30">{c.desc}</div>
+              <div className="text-[11px] tracking-wide text-zinc-500 mt-1.5">{c.desc}</div>
             </div>
           </motion.div>
         ))}
-      </div>
+      </motion.div>
 
-      {/* Me card + Quick start */}
-      <div className="grid lg:grid-cols-3 gap-4">
-        {/* Me - masked */}
-        <div className="lg:col-span-1 glass rounded-xl p-5 space-y-4">
-          <div className="flex items-center gap-2 font-semibold text-sm">
-            <Shield size={14} className="text-brand"/> Workspace
-            {me?.premium && <span className="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/20">PREMIUM</span>}
+      {/* Workspace + Quick start — standardized spacing 4/6 */}
+      <div className="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+        {/* Workspace */}
+        <motion.div initial={{ opacity: 0, y: 8 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.4, ease: [0.16,1,0.3,1] }}
+          className="rounded-[14px] bg-[#111113] border border-white/[0.06] overflow-hidden shadow-[0_0_0_1px_rgba(255,255,255,0.03),0_8px_24px_rgba(0,0,0,0.4)]">
+          <div className="relative px-4 h-[48px] flex items-center justify-between border-b border-white/[0.06]">
+            <div className="absolute inset-0 bg-gradient-to-b from-white/[0.02] to-transparent pointer-events-none" />
+            <div className="relative flex items-center gap-2.5 text-[13px] font-semibold tracking-[-0.01em] text-zinc-100">
+              <span className="w-7 h-7 rounded-[8px] bg-red-500/10 border border-red-500/15 flex items-center justify-center shadow-[0_0_16px_rgba(220,38,38,0.18)]"><Shield size={12} className="text-[#FB7185]"/></span>
+              <span className="font-display tracking-tight">Workspace</span>
+            </div>
+            {me?.premium && <span className="relative text-[10px] font-semibold tracking-[0.07em] uppercase px-2 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/15">Premium</span>}
           </div>
+
           {me ? (
-            <div className="space-y-3">
-              <div className="p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]">
-                <div className="text-[11px] text-[var(--text)]/40">Signed in as</div>
-                <div className="text-sm font-medium truncate mt-1">{me.email}</div>
-                <div className="text-[11px] font-mono text-[var(--text)]/30 mt-1">ID: {me.ownerid}</div>
+            <div className="p-6 space-y-4">
+              <div className="rounded-[10px] bg-[#0F0F11] border border-white/[0.06] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
+                <div className="text-[10.5px] font-medium tracking-wide uppercase text-zinc-500">Signed in as</div>
+                <div className="text-[13px] font-medium tracking-[-0.01em] text-zinc-100 truncate mt-1.5">{me.email}</div>
+                <div className="text-[11px] font-mono tracking-[-0.02em] text-zinc-500 mt-2 flex items-center gap-1.5">
+                  <motion.span animate={{ boxShadow: ["0 0 0px rgba(16,185,129,0)", "0 0 8px rgba(16,185,129,0.35)", "0 0 0px rgba(16,185,129,0)"] }} transition={{ duration: 2, repeat: Infinity }} className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> {me.ownerid}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-2.5 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]">
-                  <div className="text-[11px] text-[var(--text)]/40">OwnerID</div>
-                  <div className="text-xs font-mono font-bold flex items-center gap-1.5 mt-1">
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="rounded-[10px] bg-[#0F0F11] border border-white/[0.06] p-4">
+                  <div className="text-[10.5px] font-medium tracking-wide uppercase text-zinc-500">OwnerID</div>
+                  <div className="text-[12px] font-mono font-medium tracking-[-0.02em] text-zinc-200 flex items-center gap-1.5 mt-2">
                     <span className="truncate">{me.ownerid}</span>
-                    <button onClick={()=>copy(me.ownerid,"oid")} className="p-1 rounded hover:bg-[var(--glass)] shrink-0">{copied==="oid" ? <Check size={10} className="text-emerald-500"/> : <Copy size={10}/>}</button>
+                    <button onClick={()=>copy(me.ownerid,"oid")} className="w-6 h-6 rounded-[7px] bg-white/[0.04] border border-white/[0.06] flex items-center justify-center hover:bg-white/[0.06] shrink-0 transition">
+                      {copied==="oid" ? <Check size={11} className="text-emerald-400"/> : <Copy size={11} className="text-zinc-500"/>}
+                    </button>
                   </div>
                 </div>
-                <div className="p-2.5 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]">
-                  <div className="text-[11px] text-[var(--text)]/40">Version</div>
-                  <div className="text-xs font-mono mt-1">{me.version}</div>
-                  <Link href="/dashboard/settings" className="text-[11px] text-brand hover:underline mt-1 inline-flex items-center gap-1"><Sliders size={10}/> Manage</Link>
+                <div className="rounded-[10px] bg-[#0F0F11] border border-white/[0.06] p-4">
+                  <div className="text-[10.5px] font-medium tracking-wide uppercase text-zinc-500">Version</div>
+                  <div className="text-[12px] font-mono text-zinc-300 mt-2">{me.version}</div>
+                  <Link href="/dashboard/settings" className="text-[11px] font-medium text-[#FB7185] hover:text-[#FDA4AF] mt-2 inline-flex items-center gap-1 transition"><Sliders size={11}/> Manage</Link>
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]">
-                <div className="text-[11px] text-[var(--text)]/40 flex items-center justify-between">
-                  <span>Secret</span>
-                  <span className="flex items-center gap-1">
-                    <button onClick={()=> setShowSecret(!showSecret)} className="p-1 rounded hover:bg-[var(--glass)]">{showSecret ? <EyeOff size={12}/> : <Eye size={12}/>}</button>
-                    <button onClick={()=>copy(me.secret,"sec")} className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--glass)] hover:bg-[var(--bg-soft)] border border-[var(--border)] flex items-center gap-1">{copied==="sec"?<Check size={10}/>:<Copy size={10}/>} copy</button>
+
+              <div className="rounded-[10px] bg-[#0F0F11] border border-white/[0.06] p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-medium tracking-wide uppercase text-zinc-500">Secret</span>
+                  <span className="flex items-center gap-1.5">
+                    <motion.button whileTap={{ scale: 0.92 }} onClick={()=> setShowSecret(!showSecret)} className="w-7 h-7 rounded-[7px] bg-white/[0.04] border border-white/[0.06] hover:bg-white/[0.06] flex items-center justify-center transition">
+                      {showSecret ? <EyeOff size={12} className="text-zinc-500"/> : <Eye size={12} className="text-zinc-500"/>}
+                    </motion.button>
+                    <motion.button whileTap={{ scale: 0.95 }} onClick={()=>copy(me.secret,"sec")} className="h-7 px-2 rounded-[7px] bg-white/[0.04] border border-white/[0.06] hover:bg-white/[0.06] text-[11px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center gap-1 transition">
+                      {copied==="sec"?<Check size={11} className="text-emerald-400"/>:<Copy size={11}/>} {copied==="sec"?"Copied":"Copy"}
+                    </motion.button>
                   </span>
                 </div>
-                <div className="font-mono text-xs break-all mt-1.5 flex items-center gap-2">
-                  <span className={`flex-1 truncate ${showSecret ? "text-[var(--text)]/70" : "text-[var(--text)]/20 tracking-widest"}`}>{showSecret ? me.secret : "••••••••••••••••••••••••••••••••"}</span>
+                <div className="mt-3 h-8 rounded-[8px] bg-[#09090B] border border-white/[0.06] flex items-center px-3 font-mono text-[11px] tracking-[-0.02em] overflow-hidden">
+                  <span className={`truncate ${showSecret ? "text-zinc-300" : "text-zinc-600 tracking-[0.18em]"}`}>{showSecret ? me.secret : "••••••••••••••••••••••••••••••••"}</span>
                 </div>
-                <p className="text-[11px] text-[var(--text)]/30 mt-1.5">Hidden by default. Reveal only when needed.</p>
+                <p className="text-[11px] leading-4 text-zinc-500 mt-2">Hidden by default. Reveal only when needed.</p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`px-2.5 py-1 rounded-full text-[11px] border ${me.discord_linked ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20":"bg-[var(--glass)] text-[var(--text)]/40 border-[var(--border)]"}`}>
-                  {me.discord_linked ? "● Discord linked" : "○ Discord not linked"}
+
+              <div className="flex items-center gap-2">
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${me.discord_linked ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/15 shadow-[0_0_10px_rgba(16,185,129,0.12)]":"bg-white/[0.04] text-zinc-500 border-white/[0.06]"}`}>
+                  <motion.span animate={me.discord_linked ? { boxShadow: ["0 0 0px rgba(16,185,129,0)", "0 0 8px rgba(16,185,129,0.45)", "0 0 0px rgba(16,185,129,0)"] } : undefined} transition={{ duration: 2, repeat: Infinity }} className={`w-1.5 h-1.5 rounded-full ${me.discord_linked ? "bg-emerald-400" : "bg-zinc-600"}`} /> {me.discord_linked ? "Discord linked" : "Discord not linked"}
                 </span>
                 {me.discord_linked ? (
-                  <button onClick={()=>setConfirmOpen(true)} disabled={disconnecting} className="text-[11px] px-2.5 py-1 rounded-full bg-red-500/10 hover:bg-red-500/15 text-red-600 dark:text-red-300 border border-red-500/20 flex items-center gap-1">
-                    {disconnecting ? <Loader2 size={10} className="animate-spin"/> : <Unlink size={10}/>} Disconnect
-                  </button>
+                  <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} onClick={()=>setConfirmOpen(true)} disabled={disconnecting} className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-red-500/10 hover:bg-red-500/15 text-[#FB7185] border border-red-500/15 flex items-center gap-1">
+                    {disconnecting ? <Loader2 size={11} className="animate-spin"/> : <Unlink size={11}/>} Disconnect
+                  </motion.button>
                 ) : (
-                  <span className="text-[11px] text-[var(--text)]/30">Link via <code className="px-1 py-0.5 rounded bg-[var(--glass)] border border-[var(--border)]">/connect</code></span>
+                  <span className="text-[11px] text-zinc-500">Link via <code className="px-1.5 py-0.5 rounded-[6px] bg-white/[0.04] border border-white/[0.06] font-mono text-[11px]">/connect</code></span>
                 )}
               </div>
-              <Link href="/dashboard/settings" className="block text-center py-2 rounded-xl bg-[var(--glass)] hover:bg-[var(--bg-soft)] border border-[var(--border)] text-xs">Manage account →</Link>
+
+              <motion.div whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.99 }}>
+                <Link href="/dashboard/settings" className="flex items-center justify-center h-8 rounded-[10px] bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.06] text-[12.5px] font-medium text-zinc-300 hover:text-zinc-100 transition shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
+                  Manage account <ArrowRight size={12} className="ml-1 opacity-60" />
+                </Link>
+              </motion.div>
             </div>
           ) : (
-            <div className="py-8 text-center space-y-3">
-              <AlertCircle size={20} className="mx-auto text-[var(--text)]/20"/>
-              <p className="text-sm text-[var(--text)]/60">Not signed in</p>
-              <Link href="/signin" className="inline-flex px-4 py-2 rounded-xl bg-brand text-white text-sm font-semibold">Sign in</Link>
+            <div className="p-8 text-center space-y-4">
+              <EmptyWorkspaceIllustration />
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-medium tracking-tight text-zinc-300">Not signed in</p>
+                <p className="text-[12px] leading-4 text-zinc-500 max-w-[220px] mx-auto">Sign in to view your workspace, apps and credentials.</p>
+              </div>
+              <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
+                <Link href="/signin" className="inline-flex h-8 px-4 rounded-[10px] bg-[#DC2626] text-white text-[13px] font-semibold items-center shadow-[0_0_20px_rgba(220,38,38,0.15)] hover:shadow-[0_0_24px_rgba(220,38,38,0.22)]">Sign in</Link>
+              </motion.div>
             </div>
           )}
-        </div>
+        </motion.div>
 
-        {/* Quick start + What's next */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="glass rounded-xl p-5">
-            <div className="font-semibold flex items-center gap-2"><Zap size={14} className="text-amber-500"/> Get started</div>
-            <div className="mt-4 grid sm:grid-cols-3 gap-3">
+        {/* Right column */}
+        <div className="space-y-6">
+          {/* Get started */}
+          <motion.div initial={{ opacity: 0, y: 8 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.4, delay: 0.1 }}
+            className="rounded-[14px] bg-[#111113] border border-white/[0.06] p-6 shadow-[0_0_0_1px_rgba(255,255,255,0.03),0_8px_24px_rgba(0,0,0,0.4)]">
+            <div className="absolute inset-0 bg-gradient-to-b from-white/[0.02] to-transparent pointer-events-none rounded-[14px]" />
+            <div className="relative flex items-center gap-2">
+              <span className="w-7 h-7 rounded-[8px] bg-amber-500/10 border border-amber-500/15 flex items-center justify-center shadow-[0_0_12px_rgba(245,158,11,0.12)]"><Zap size={13} className="text-amber-400"/></span>
+              <span className="text-[13px] font-semibold tracking-tight text-zinc-100 font-display">Get started</span>
+              <span className="ml-auto text-[11px] tracking-wide text-zinc-500">3 steps • ~30 seconds</span>
+            </div>
+            <motion.div variants={container} initial="hidden" whileInView="show" viewport={{ once: true }} className="relative mt-4 grid sm:grid-cols-3 gap-4">
               {[
                 {n:"1", t:"Create app", d:"One per product", href:"/dashboard/apps"},
                 {n:"2", t:"Add plan", d:"Free / Pro • levels", href:"/dashboard/subs"},
                 {n:"3", t:"Issue license", d:"In one click", href:"/dashboard/keys"},
-              ].map(s=>(
-                <Link key={s.n} href={s.href} className="p-4 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--glass)] border border-[var(--border)] hover:border-[var(--border)] transition group">
-                  <div className="w-6 h-6 rounded-full bg-brand text-white text-xs flex items-center justify-center font-bold">{s.n}</div>
-                  <div className="font-medium text-sm mt-2 group-hover:text-[var(--text)] transition">{s.t}</div>
-                  <div className="text-xs text-[var(--text)]/40 mt-1">{s.d}</div>
-                </Link>
+              ].map((s, idx)=>(
+                <motion.div key={s.n} variants={item}>
+                  <Link href={s.href} className="group flex flex-col gap-3 rounded-[10px] bg-[#0F0F11] hover:bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.09] p-4 transition shadow-[0_1px_2px_rgba(0,0,0,0.2)] hover:shadow-[0_4px_12px_rgba(0,0,0,0.3)]">
+                    <motion.div
+                      initial={{ scale: 0.6, opacity: 0 }}
+                      whileInView={{ scale: 1, opacity: 1 }}
+                      viewport={{ once: true }}
+                      transition={{ delay: 0.2 + idx * 0.08, type: "spring", stiffness: 300, damping: 18 }}
+                      className="w-7 h-7 rounded-full bg-[#DC2626] text-white text-[11px] font-bold flex items-center justify-center shadow-[0_0_12px_rgba(220,38,38,0.22)]"
+                    >
+                      {s.n}
+                    </motion.div>
+                    <div>
+                      <div className="text-[13px] font-semibold tracking-tight text-zinc-100 group-hover:text-white transition">{s.t}</div>
+                      <div className="text-[11px] tracking-wide text-zinc-500 mt-1">{s.d}</div>
+                    </div>
+                  </Link>
+                </motion.div>
               ))}
-            </div>
-            <div className="mt-4 p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)] flex items-start gap-2.5 text-xs leading-relaxed">
-              <BookOpen size={14} className="text-[var(--text)]/40 mt-0.5"/>
-              <span className="text-[var(--text)]/60">
-                Tip: All Discord commands are also here. Try <b className="text-[var(--text)]">Keys → Ban / Reset HWID</b> or <b className="text-[var(--text)]">Settings → Update secret</b> without touching Discord.
+            </motion.div>
+            <div className="relative mt-4 rounded-[10px] bg-[#0F0F11] border border-white/[0.06] px-4 py-3 flex items-start gap-3">
+              <BookOpen size={14} className="text-zinc-600 mt-0.5 shrink-0"/>
+              <span className="text-[12px] leading-5 text-zinc-500">
+                Tip: All Discord commands are also here. Try <b className="font-medium text-zinc-300">Keys → Ban / Reset HWID</b> or <b className="font-medium text-zinc-300">Settings → Update secret</b> without touching Discord.
               </span>
             </div>
-          </div>
+          </motion.div>
 
-          <div className="glass rounded-xl p-5">
-            <div className="font-semibold text-sm">What you can do here</div>
-            <div className="mt-3 grid sm:grid-cols-2 gap-3 text-xs">
+          {/* What you can do */}
+          <motion.div initial={{ opacity: 0, y: 8 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.4, delay: 0.15 }}
+            className="rounded-[14px] bg-[#111113] border border-white/[0.06] p-6 shadow-[0_0_0_1px_rgba(255,255,255,0.03),0_8px_24px_rgba(0,0,0,0.4)]">
+            <div className="absolute inset-0 bg-gradient-to-b from-white/[0.015] to-transparent pointer-events-none rounded-[14px]" />
+            <div className="relative text-[13px] font-semibold tracking-tight text-zinc-100 font-display">What you can do here</div>
+            <motion.div variants={container} initial="hidden" whileInView="show" viewport={{ once: true }} className="relative mt-4 grid sm:grid-cols-2 gap-4">
               {[
-                {icon: Shield, title:"Licenses & HWID", desc:"Per-key lock, reset, ban, extend"},
-                {icon: Layers, title:"Plans", desc:"Shared levels, default auto"},
-                {icon: Key, title:"Variables", desc:"Remote config, no redeploy"},
-                {icon: Users, title:"Users", desc:"Username logins, same flow"},
+                {icon: Shield, title:"Licenses & HWID", desc:"Per-key lock, reset, ban, extend", color:"text-[#FB7185]"},
+                {icon: Layers, title:"Plans", desc:"Shared levels, default auto", color:"text-zinc-400"},
+                {icon: Key, title:"Variables", desc:"Remote config, no redeploy", color:"text-zinc-400"},
+                {icon: Users, title:"Users", desc:"Username logins, same flow", color:"text-zinc-400"},
               ].map(f=>(
-                <div key={f.title} className="flex gap-2.5 p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)]">
-                  <f.icon size={14} className="text-brand mt-0.5"/>
-                  <div>
-                    <div className="font-medium">{f.title}</div>
-                    <div className="text-[var(--text)]/40">{f.desc}</div>
+                <motion.div key={f.title} variants={item} className="flex gap-3 rounded-[10px] bg-[#0F0F11] border border-white/[0.06] p-4 hover:border-white/[0.08] transition">
+                  <span className="w-8 h-8 rounded-[9px] bg-white/[0.04] border border-white/[0.06] flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
+                    <f.icon size={14} className={f.color}/>
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold tracking-tight text-zinc-100 leading-none">{f.title}</div>
+                    <div className="text-[11px] leading-4 text-zinc-500 mt-1.5">{f.desc}</div>
                   </div>
-                </div>
+                </motion.div>
               ))}
+            </motion.div>
+            <div className="relative mt-4 flex items-center gap-2">
+              <motion.a whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} href="https://discord.gg/raff" target="_blank" className="h-8 px-3 rounded-full bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.06] text-[12px] font-medium text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5"><ExternalLink size={12}/> Support</motion.a>
+              <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}>
+                <Link href="/dashboard/apps" className="h-8 px-3 rounded-full bg-red-500/10 hover:bg-red-500/15 border border-red-500/15 text-[12px] font-medium text-[#FB7185] flex items-center gap-1.5 shadow-[0_0_12px_rgba(220,38,38,0.12)]">Explore <ArrowRight size={12}/></Link>
+              </motion.div>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <a href="https://discord.gg/raff" target="_blank" className="px-3 py-1.5 rounded-full bg-[var(--glass)] hover:bg-[var(--bg-soft)] border border-[var(--border)] text-xs flex items-center gap-1.5 transition"><ExternalLink size={12}/> Support</a>
-              <Link href="/dashboard/apps" className="px-3 py-1.5 rounded-full bg-brand/15 hover:bg-brand/25 border border-brand/20 text-brand text-xs flex items-center gap-1.5 transition">Explore →</Link>
-            </div>
-          </div>
+          </motion.div>
         </div>
       </div>
 
-      <div className="text-xs text-[var(--text)]/30 text-center">
-        Updates sync instantly between Discord and web. Prefer Discord? All features work there too: <code className="px-1 py-0.5 rounded bg-[var(--glass)] border border-[var(--border)]">/help</code>
-      </div>
-    </div>
+      <motion.div initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }} className="rounded-[10px] bg-[#111113] border border-white/[0.06] px-4 py-3 flex items-center justify-center gap-2 text-[11px] text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.2)]">
+        <Sparkles size={12} className="text-zinc-600" />
+        Updates sync instantly between Discord and web. Prefer Discord? All features work there too: <code className="px-1.5 py-0.5 rounded-[6px] bg-white/[0.04] border border-white/[0.06] font-mono text-[11px] text-zinc-400">/help</code>
+      </motion.div>
+    </motion.div>
   );
 }

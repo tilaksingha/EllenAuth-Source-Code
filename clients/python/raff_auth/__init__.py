@@ -284,4 +284,24 @@ class RaffAuth:
         if r.status_code == 200 and d.get("success"): return d.get("users",[])
         raise RaffAuthError(d.get("message") or "fetchOnline failed")
 
+    def chatsend(self, message: str, channel: str = "general") -> bool:
+        self.CheckInit()
+        if not self.session_token: raise RaffAuthError("Not logged in")
+        url = f"{self.api_url}/api/v1/{self.name}/chatsend"
+        payload = {"channel": channel, "message": message, "session_token": self.session_token, "ownerid": self.ownerid}
+        r = requests.post(url, json=payload, headers=self._headers(), timeout=10)
+        d = r.json()
+        if r.status_code == 200 and d.get("success"): return True
+        raise RaffAuthError(d.get("message") or "chatsend failed")
+
+    def chatget(self, channel: str = "general") -> list:
+        self.CheckInit()
+        if not self.session_token: raise RaffAuthError("Not logged in")
+        url = f"{self.api_url}/api/v1/{self.name}/chatget"
+        payload = {"channel": channel, "session_token": self.session_token, "ownerid": self.ownerid}
+        r = requests.post(url, json=payload, headers=self._headers(), timeout=10)
+        d = r.json()
+        if r.status_code == 200 and d.get("success"): return d.get("messages",[])
+        raise RaffAuthError(d.get("message") or "chatget failed")
+
 __all__ = ["RaffAuth", "RaffAuthError"]

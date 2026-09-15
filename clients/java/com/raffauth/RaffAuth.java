@@ -122,5 +122,13 @@ public class RaffAuth {
         try{ checkInit(); if(sessionToken==null) throw new RaffAuthException("Not logged in"); JsonObject p=new JsonObject(); p.addProperty("session_token",sessionToken); p.addProperty("newUsername",newUsername); p.addProperty("ownerid",ownerid);
             JsonObject r=post("/api/v1/"+name+"/changeUsername",p); if(!(r.has("success")&&r.get("success").getAsBoolean())) throw new RaffAuthException("changeUsername failed"); }catch(RaffAuthException e){throw e;}catch(Exception e){ throw new RaffAuthException("changeUsername: "+e.getMessage());}
     }
+    public boolean chatsend(String message, String channel) throws RaffAuthException{
+        try{ checkInit(); if(sessionToken==null) throw new RaffAuthException("Not logged in"); JsonObject p=new JsonObject(); p.addProperty("channel",channel); p.addProperty("message",message); p.addProperty("session_token",sessionToken); p.addProperty("ownerid",ownerid);
+            JsonObject r=post("/api/v1/"+name+"/chatsend",p); if(r.has("success")&&r.get("success").getAsBoolean()) return true; throw new RaffAuthException("chatsend failed"); }catch(RaffAuthException e){throw e;}catch(Exception e){ throw new RaffAuthException("chatsend: "+e.getMessage());}
+    }
+    public com.google.gson.JsonArray chatget(String channel) throws RaffAuthException{
+        try{ checkInit(); if(sessionToken==null) throw new RaffAuthException("Not logged in"); JsonObject p=new JsonObject(); p.addProperty("channel",channel); p.addProperty("session_token",sessionToken); p.addProperty("ownerid",ownerid);
+            JsonObject r=post("/api/v1/"+name+"/chatget",p); if(r.has("success")&&r.get("success").getAsBoolean()&&r.has("messages")) return r.getAsJsonArray("messages"); throw new RaffAuthException("chatget failed"); }catch(RaffAuthException e){throw e;}catch(Exception e){ throw new RaffAuthException("chatget: "+e.getMessage());}
+    }
     public String getSessionToken(){ return sessionToken; }
 }

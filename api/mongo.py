@@ -134,6 +134,9 @@ async def init_mongo():
         await _ensure_index(m.sessions, "token", unique=True)
         await _ensure_index(m.variables, [("app_name", 1), ("ownerid", 1), ("var_id", 1)], unique=True)
         await _ensure_index(m.blacklists, [("app_name", 1), ("ownerid", 1)])
+        # Phase 1: Chat collection indexes
+        await _ensure_index(m.chats, [("app_name", 1), ("ownerid", 1), ("channel", 1)])
+        await _ensure_index(m.chats, "created_at")
         print(f"[RAFF AUTH] MongoDB 7 connected: {m.name} @ {settings.mongodb_uri[:32]}...")
     except Exception as e:
         print(f"[RAFF AUTH] Mongo init warning: {e}")

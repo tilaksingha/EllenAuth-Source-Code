@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { AppWindow, Copy, Check, Plus, Trash2, Search, AlertCircle, Loader2, Shield, Key, Sparkles, RefreshCw, BarChart3, Ban, Activity } from "lucide-react";
+import { AppWindow, Copy, Check, Plus, Trash2, Search, AlertCircle, Loader2, Shield, Key, Sparkles, RefreshCw, BarChart3, Ban, Activity, Edit3 } from "lucide-react";
 import { useToast } from "../../../../components/Toast";
-import { ConfirmModal } from "../../../../components/ConfirmModal";
+import { ConfirmModal, PromptModal } from "../../../../components/ConfirmModal";
 import { Pagination } from "../../../../components/Pagination";
+import { BulkActionBar } from "../../../../components/BulkActionBar";
 
 const PAGE_SIZE = 15;
 
@@ -16,7 +17,10 @@ export default function AppsPage() {
   const [search,setSearch]=useState(""); const [copied,setCopied]=useState<string|null>(null);
   const [stats, setStats]=useState<any>(null); const [statsApp, setStatsApp]=useState<string|null>(null);
   const [confirm, setConfirm]=useState<{open:boolean, title:string, message:string, onConfirm:()=>void} | null>(null);
+  const [prompt, setPrompt]=useState<{open:boolean, title:string, message:string, placeholder?:string, onConfirm:(v:string)=>void} | null>(null);
   const [page, setPage]=useState(1); const [total, setTotal]=useState(0); const [totalPages, setTotalPages]=useState(1);
+  const [selected, setSelected]=useState<Set<string>>(new Set());
+  const [bulkLoading, setBulkLoading]=useState<string|null>(null);
   const { showToast } = useToast();
   const getToken=()=> typeof window!=="undefined" ? localStorage.getItem("raff_token") : null;
 
@@ -30,6 +34,7 @@ export default function AppsPage() {
       setTotal(d.total ?? d.apps?.length ?? 0);
       setTotalPages(d.totalPages ?? Math.max(1, Math.ceil((d.total ?? d.apps?.length ?? 0)/PAGE_SIZE)));
       setPage(d.page ?? p);
+      setSelected(new Set());
     }catch(e:any){ const m = e.message?.includes("Failed to fetch") ? "Cannot reach API. Is backend running? Run: python main.py on port 8000" : e.message; setErr(m); showToast("error", m); } finally{ setFetching(false); }
   };
   useEffect(()=>{ load(1).catch(()=>{}); },[]);
@@ -76,6 +81,30 @@ export default function AppsPage() {
       const d=await r.json(); if(!r.ok) throw new Error(d.detail||"Failed"); setStats(d.stats); setStatsApp(appName);
     }catch(e:any){ const m = e.message?.includes("Failed to fetch") ? "Cannot reach API" : e.message; setErr(m); showToast("error", m); }
   };
+  const updateVersion = async (appName:string, newVersion:string)=>{
+    try{
+      const token=getToken();
+      const r=await fetch(`/api/web/apps/version`, {method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`}, body: JSON.stringify({app_name: appName, version: newVersion})});
+      const d=await r.json(); if(!r.ok) throw new Error(d.detail||d.message||"Failed");
+      setMsg(d.message); showToast("success", d.message); await load(page);
+    }catch(e:any){ const m = e.message?.includes("Failed to fetch") ? "Cannot reach API" : e.message; setErr(m); showToast("error", m); }
+  };
+  const toggleSelect = (name:string)=>{ const ns=new Set(selected); if(ns.has(name)) ns.delete(name); else ns.add(name); setSelected(ns); };
+  const toggleSelectAll = ()=>{ if(selected.size===paginated.length) setSelected(new Set()); else setSelected(new Set(paginated.map(a=>a.name))); };
+  const bulkDelete = async ()=>{
+    if(selected.size===0) return;
+    setConfirm({open:true, title:`Bulk delete ${selected.size} apps?`, message:`Delete ${selected.size} selected apps and ALL their keys, users, vars, sessions, blacklists? This cannot be undone.`, onConfirm: async ()=>{
+      setConfirm(null); setBulkLoading("delete");
+      try{
+        const token=getToken();
+        for(const n of Array.from(selected)){
+          const r=await fetch(`/api/web/apps/delete`, {method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`}, body:JSON.stringify({name:n})});
+          const d=await r.json(); if(!r.ok) throw new Error(d.detail||d.message||"Delete failed");
+        }
+        showToast("success", `Deleted ${selected.size} apps`); setSelected(new Set()); await load(1);
+      }catch(e:any){ setErr(e.message); showToast("error", e.message); } finally{ setBulkLoading(null); }
+    }});
+  };
   const filtered = apps.filter(a=> !search || a.name.toLowerCase().includes(search.toLowerCase()));
   const isSearching = search.trim().length > 0;
   const displayTotal = isSearching ? filtered.length : total;
@@ -92,21 +121,23 @@ export default function AppsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-6xl font-outfit">
+    <div className="space-y-6 max-w-6xl">
       {confirm && <ConfirmModal open={confirm.open} title={confirm.title} message={confirm.message} onConfirm={confirm.onConfirm} onCancel={()=>setConfirm(null)} />}
+      {prompt && <PromptModal open={prompt.open} title={prompt.title} message={prompt.message} placeholder={prompt.placeholder || "Enter value"} onConfirm={(v)=>{ const cb=prompt.onConfirm; setPrompt(null); cb(v); }} onCancel={()=>setPrompt(null)} />}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2 font-outfit tracking-tight"><AppWindow size={20} className="text-brand"/> Applications</h1>
-          <p className="text-sm text-[var(--text)]/60 mt-1 font-outfit">Full parity with Discord: create, list, info, delete, regen, stats, blacklist & sessions.</p>
+          <h1 className="font-display text-2xl font-bold tracking-tight flex items-center gap-2"><span className="w-8 h-8 rounded-[9px] bg-white/[0.04] border border-white/[0.06] flex items-center justify-center"><AppWindow size={16} className="text-zinc-400"/></span> Applications</h1>
+          <p className="text-sm text-zinc-500 mt-1.5 tracking-[-0.01em]">Full parity with Discord: create, list, info, delete, regen, stats, blacklist & sessions.</p>
         </div>
-        <span className="text-xs px-2.5 py-1 rounded-full bg-[var(--glass)] border border-[var(--border)] font-outfit font-medium">{total} apps • Page {page} of {totalPages}</span>
+        <span className="text-xs px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.06] font-medium tracking-wide text-zinc-400">{total} apps • Page {page} of {totalPages}</span>
       </div>
 
-      <div className="glass rounded-xl p-5 space-y-4">
-        <div className="grid md:grid-cols-[1fr_140px_auto] gap-3 items-end">
-          <div><label className="text-xs text-[var(--text)]/60 font-outfit font-medium">App name *</label><input value={name} onChange={e=>setName(e.target.value)} placeholder="MyAwesomeApp" className="w-full mt-1.5 px-3.5 py-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)] text-sm input-focus font-outfit" /></div>
-          <div><label className="text-xs text-[var(--text)]/60 font-outfit font-medium">Version</label><input value={version} onChange={e=>setVersion(e.target.value)} placeholder="1.0" className="w-full mt-1.5 px-3.5 py-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)] text-sm input-focus font-outfit" /></div>
-          <button onClick={create} disabled={loading || !name.trim()} className="px-6 py-3 rounded-xl bg-gradient-to-r from-brand to-brand-neon hover:brightness-110 disabled:opacity-40 text-sm font-semibold flex items-center justify-center gap-2 h-[46px] text-white font-outfit">{loading ? <Loader2 size={16} className="animate-spin"/> : <Plus size={16}/>} Create</button>
+      <div className="rounded-[14px] bg-[#111113] border border-white/[0.06] p-6 space-y-4 shadow-[0_0_0_1px_rgba(255,255,255,0.03),0_8px_24px_rgba(0,0,0,0.4)] relative overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-b from-white/[0.02] to-transparent pointer-events-none" />
+        <div className="relative grid md:grid-cols-[1fr_140px_auto] gap-4 items-end">
+          <div><label className="text-[11px] font-medium tracking-wide uppercase text-zinc-500">App name *</label><input value={name} onChange={e=>setName(e.target.value)} placeholder="MyAwesomeApp" className="w-full mt-2 px-3.5 py-3 rounded-[10px] bg-[#0F0F11] border border-white/[0.06] text-sm input-focus" /></div>
+          <div><label className="text-[11px] font-medium tracking-wide uppercase text-zinc-500">Version</label><input value={version} onChange={e=>setVersion(e.target.value)} placeholder="1.0" className="w-full mt-2 px-3.5 py-3 rounded-[10px] bg-[#0F0F11] border border-white/[0.06] text-sm input-focus" /></div>
+          <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} transition={{ duration: 0.15 }} onClick={create} disabled={loading || !name.trim()} className="px-6 py-3 rounded-[10px] bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-40 text-sm font-semibold flex items-center justify-center gap-2 h-[46px] text-white shadow-[0_0_20px_rgba(220,38,38,0.15)] hover:shadow-[0_0_20px_rgba(220,38,38,0.22)]">{loading ? <Loader2 size={16} className="animate-spin"/> : <Plus size={16}/>} Create</motion.button>
         </div>
         {err && <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-200 font-outfit"><AlertCircle size={14}/>{err}</div>}
         {msg && <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-200 font-outfit"><Check size={14}/>{msg}</div>}
@@ -116,6 +147,18 @@ export default function AppsPage() {
         <div className="flex-1 relative"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text)]/30"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search apps..." className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[var(--bg-soft)] border border-[var(--border)] text-sm input-focus font-outfit" /></div>
         <button onClick={()=>load(page)} className="px-4 py-2.5 rounded-xl bg-[var(--glass)] hover:bg-[var(--bg-soft)] border border-[var(--border)] text-xs font-outfit font-medium">Refresh</button>
       </div>
+
+      {!fetching && paginated.length>0 && (
+        <div className="flex items-center gap-2 px-1">
+          <label className="flex items-center gap-2 text-xs text-zinc-500 cursor-pointer select-none">
+            <input type="checkbox" checked={selected.size===paginated.length && paginated.length>0} onChange={toggleSelectAll} className="w-3.5 h-3.5 rounded-[4px] bg-[#0F0F11] border-white/[0.10] accent-[#DC2626]" />
+            Select all {selected.size>0 && `(${selected.size}/${paginated.length})`}
+          </label>
+        </div>
+      )}
+      <BulkActionBar selectedCount={selected.size} onClear={()=> setSelected(new Set())} actions={[
+        {label: `Delete (${selected.size})`, variant: "danger" as const, icon: <Trash2 size={12}/>, onClick: bulkDelete, loading: bulkLoading==="delete"},
+      ]} />
 
       {stats && (
         <div className="glass rounded-xl p-4">
@@ -135,9 +178,9 @@ export default function AppsPage() {
         <>
           <div className="grid md:grid-cols-2 gap-4">
             {paginated.map((a,i)=> (
-              <motion.div key={a.id} initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{delay:i*0.02}} className="glass rounded-xl p-5 space-y-3">
+              <motion.div key={a.id} initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} transition={{delay:i*0.02}} className={`glass rounded-xl p-5 space-y-3 ${selected.has(a.name) ? "border-brand/20 bg-brand/5" : ""}`}>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="font-semibold flex items-center gap-2 font-outfit"><span className="w-7 h-7 rounded-lg bg-brand/15 border border-brand/20 flex items-center justify-center"><AppWindow size={12} className="text-brand"/></span>{a.name} <span className="text-xs px-1.5 py-0.5 rounded bg-[var(--glass)] border border-[var(--border)] font-mono">v{a.version}</span></div>
+                  <div className="font-semibold flex items-center gap-2 font-outfit"><input type="checkbox" checked={selected.has(a.name)} onChange={()=> toggleSelect(a.name)} className="w-3.5 h-3.5 rounded-[4px] bg-[#0F0F11] border-white/[0.10] accent-[#DC2626]" /><span className="w-7 h-7 rounded-lg bg-brand/15 border border-brand/20 flex items-center justify-center"><AppWindow size={12} className="text-brand"/></span>{a.name} <button onClick={()=> setPrompt({open:true, title:`Update version for ${a.name}`, message:`Current v${a.version} — enter new version (1-32 chars)`, placeholder: a.version, onConfirm:(v)=>{ if(!v.trim()){ showToast("error","Version required"); return; } if(v.length>32){ showToast("error","Version 1-32 chars"); return; } updateVersion(a.name, v.trim()); }})} className="text-xs px-1.5 py-0.5 rounded bg-[var(--glass)] border border-[var(--border)] font-mono hover:bg-brand/10 hover:border-brand/20 hover:text-brand flex items-center gap-1 transition">v{a.version} <Edit3 size={10} className="opacity-60"/></button></div>
                   <span className="text-[11px] px-2 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20 font-outfit font-medium">enabled</span>
                 </div>
                 <div className="text-xs font-mono text-[var(--text)]/40 flex items-center gap-1">ownerid {a.ownerid} <button onClick={()=>copy(a.ownerid, a.id+"-oid")} className="p-1 rounded hover:bg-[var(--glass)]">{copied===a.id+"-oid"?<Check size={12} className="text-emerald-500"/>:<Copy size={12}/>}</button></div>

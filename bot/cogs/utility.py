@@ -48,36 +48,64 @@ class UtilityCog(commands.Cog):
 
     @app_commands.command(name="commands", description="List all ELLEN AUTH commands (auto-loaded)")
     async def commands_list(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=False)
-        # Auto-load from bot tree and cogs
-        tree_cmds = self.bot.tree.get_commands()
-        # Group by cog
-        cog_map = {}
-        for cmd in tree_cmds:
-            cog_name = cmd.binding.__class__.__name__.replace("Cog","") if hasattr(cmd, "binding") and cmd.binding else "Other"
-            # cmd.binding is cog instance
-            if hasattr(cmd, "binding") and cmd.binding:
-                cog_name = cmd.binding.__class__.__name__
-                # Clean: ClientsCog -> Clients
-                cog_name = cog_name.replace("Cog","")
-            cog_map.setdefault(cog_name, []).append(cmd)
+        await self._send_help(interaction)
 
-        # Also include cogs not in tree? (should be all slash)
-        e = brand_embed(f"{emojis.HELP} ELLEN AUTH — Commands ({len(tree_cmds)})", f"**{settings.project_name}** • Auto-loaded from source • Total `{len(tree_cmds)}` slash commands")
-        # Sort cogs for stable order
-        order = ["Clients", "Applications", "Keys", "Admin", "Utility"]
-        # Add any extra cogs
-        for cog in sorted(cog_map.keys(), key=lambda x: order.index(x) if x in order else 999):
-            cmds = cog_map[cog]
-            # Build list: `</cmd:0>` not resolvable without IDs, so use `/{name}` + description
-            lines = []
-            for c in sorted(cmds, key=lambda x: x.name):
-                desc = (c.description or "")[:60]
+    async def _send_help(self, interaction: discord.Interaction):
+        # Central help logic (Spec 6) — also used by /help in admin.py
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.defer(ephemeral=True)
+        except: pass
+        tree_cmds = self.bot.tree.get_commands()
+        # Owner check for filtering
+        from api.helpers import is_owner_discord
+        is_owner = is_owner_discord(str(interaction.user.id))
+        # Owner-only command names (don't advertise to non-owners)
+        owner_only = {"client-list","client-info","client-set-premium","client-set-limits","premiumlist","serverlist","admin","owner","client-admin","admin-access"}
+        # Also check is_admin? But spec says don't list owner-only for non-owners at all
+        # Filter tree for non-owners
+        if not is_owner:
+            tree_cmds = [c for c in tree_cmds if c.name not in owner_only]
+        # Group logically (Spec 6)
+        groups = {
+            "Account / Linking": ["register","connect","disconnect","details","my-ownerid","update-client-id","update-client-secret","update-client-version","update-app-version"],
+            "Applications": ["app-create","app-list","app-info","app-delete"],
+            "Keys": ["key-create","key-list","key-info","key-ban","key-unban","key-pause","key-delete","key-reset-hwid","key-edit"],
+            "Users": ["user-create","user-list-full","user-info","user-delete","user-ban","user-unban","user-reset-hwid","user-edit"],
+            "Subscriptions": ["sub-create","sub-list","sub-info","sub-delete"],
+            "Variables / Misc": ["var-set","var-list","blacklist-add","blacklist-list","session-list"],
+        }
+        # Build reverse map for grouping
+        cmd_by_name = {c.name: c for c in tree_cmds}
+        # Audit: remove commands from help output that no longer exist (drift check) — only show those in cmd_by_name
+        e = brand_embed(f"{emojis.HELP} ELLEN AUTH — Help ({len(cmd_by_name)} commands){' — Owner' if is_owner else ''}", f"**{settings.project_name}** • Grouped • Total `{len(cmd_by_name)}` slash commands" + (" • Owner view" if is_owner else ""))
+        # Iterate groups in order, include only existing cmds
+        for group_name, names in groups.items():
+            lines=[]
+            for n in names:
+                c = cmd_by_name.get(n)
+                if not c:
+                    continue
+                desc = (c.description or "")[:70]
+                if n == "connect":
+                    if "code" not in desc.lower():
+                        desc = desc + " — use code:<code> (10-min Recommended) or legacy email/password (deprecated)"
+                    lines.append(f"`/{c.name}` — {desc}")
+                else:
+                    lines.append(f"`/{c.name}` — {desc}")
+            if lines:
+                e.add_field(name=f"{emojis.LIST} {group_name} ({len(lines)})", value="\n".join(lines)[:1024], inline=False)
+        # Any remaining commands not in groups (including owner-only if owner)
+        remaining = [c for n,c in cmd_by_name.items() if not any(n in v for v in groups.values())]
+        if remaining:
+            lines=[]
+            for c in sorted(remaining, key=lambda x: x.name):
+                desc=(c.description or "")[:70]
                 lines.append(f"`/{c.name}` — {desc}")
-            e.add_field(name=f"{emojis.LIST} {cog} ({len(cmds)})", value="\n".join(lines)[:1024], inline=False)
-        e.set_footer(text=f"{settings.auth_name} • {settings.project_name} • /help for details")
-        await interaction.followup.send(embed=e, ephemeral=False)
-        clog_info(f"Commands listed by {interaction.user.id} count {len(tree_cmds)}")
+            e.add_field(name=f"{emojis.LIST} Other ({len(lines)})", value="\n".join(lines)[:1024], inline=False)
+        e.set_footer(text=f"{settings.auth_name} • {settings.project_name} • /connect code:<code> recommended • Invite: {settings.bot_invite_link[:40]}...")
+        await interaction.followup.send(embed=e, ephemeral=True)
+        clog_info(f"Help/Commands listed by {interaction.user.id} count {len(cmd_by_name)} owner={is_owner}")
 
     @app_commands.command(name="ping", description="Show bot, database, and API ping")
     async def ping(self, interaction: discord.Interaction):

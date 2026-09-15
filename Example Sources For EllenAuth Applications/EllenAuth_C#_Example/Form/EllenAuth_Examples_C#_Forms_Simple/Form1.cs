@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using EllenAuth;
@@ -8,8 +9,6 @@ namespace EllenAuth_Examples_C__Forms_Simple
 {
     public partial class Form1 : Form
     {
-        // ELLEN AUTH — Simple (EXE / DLL / Web / APK) — two tabs Login / Register
-        // DLL-safe: stateless HTTP, no file DB, no HttpListener, no Environment.Exit in DLL
         private const string APP_NAME = "hesco_bro";
         private const string OWNER_ID = "SXRN87IKHO";
         private const string APP_SECRET = "ec122ac06807ea0ec979d0675896302171e1e06f27217974b0f46f8a8ea58207";
@@ -19,10 +18,7 @@ namespace EllenAuth_Examples_C__Forms_Simple
         private EllenAuth.EllenAuth auth;
         private bool busy = false;
 
-        public Form1()
-        {
-            InitializeComponent();
-        }
+        public Form1() { InitializeComponent(); }
 
         private void SetStatus(string msg, bool isError = false, bool isOk = false)
         {
@@ -32,209 +28,258 @@ namespace EllenAuth_Examples_C__Forms_Simple
             else lblStatus.ForeColor = Color.Gray;
         }
 
+        private void UpdateDashboard()
+        {
+            if (auth == null) return;
+            try
+            {
+                lblDashUsernameVal.Text = auth.user_data?.username ?? "(none)";
+                string sub = "—";
+                if (auth.user_data?.subscriptions != null && auth.user_data.subscriptions.Count > 0) sub = auth.user_data.subscriptions[0].subscription ?? "default";
+                lblDashSubVal.Text = sub;
+                lblDashExpiryVal.Text = auth.expirydaysleft("days") + " days";
+                lblDashHwidVal.Text = auth.user_data?.hwid ?? EllenAuth.EllenAuth.GetHWID();
+                txtDashToken.Text = auth.SessionToken ?? "— not logged in —";
+                // also show var result hint
+                if (!string.IsNullOrEmpty(auth.response?.message)) lblVarResult.Text = "Result: " + auth.response.message;
+            } catch { }
+        }
+
         private async void Form1_Load(object sender, EventArgs e)
         {
-            // Auth init takes place in form load — stateless, DLL-safe (no file, no HttpListener, no Exit)
             SetStatus($"init {APP_NAME} v{APP_VERSION} ...");
-            btnLogin.Enabled = false;
-            btnRegister.Enabled = false;
-
+            btnLogin.Enabled = false; btnRegister.Enabled = false; if (btnLicenseOnly != null) btnLicenseOnly.Enabled = false;
             auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
             try
             {
                 bool ok = await auth.InitAsync();
-                if (ok)
-                {
-                    SetStatus($"init OK — ready ({auth.response.message})", isOk: true);
-                    btnLogin.Enabled = true;
-                    btnRegister.Enabled = true;
-                }
-                else
-                {
-                    SetStatus($"init failed: {auth.response.message}", isError: true);
-                    btnLogin.Enabled = true;
-                    btnRegister.Enabled = true;
-                }
+                if (ok) { SetStatus($"init OK — ready ({auth.response.message})", isOk: true); }
+                else SetStatus($"init failed: {auth.response.message}", isError: true);
             }
-            catch (EllenAuthException ex)
-            {
-                // Display actual server response (auth.response.message) plus exception
-                string detail = auth?.response?.message ?? ex.Message;
-                SetStatus($"init failed: {detail}", isError: true);
-                btnLogin.Enabled = true;
-                btnRegister.Enabled = true;
-            }
-            catch (Exception ex)
-            {
-                SetStatus($"init error: {ex.Message}", isError: true);
-                btnLogin.Enabled = true;
-                btnRegister.Enabled = true;
-            }
+            catch (EllenAuthException ex) { SetStatus($"init failed: {auth?.response?.message ?? ex.Message}", isError: true); }
+            catch (Exception ex) { SetStatus($"init error: {ex.Message}", isError: true); }
+            finally { btnLogin.Enabled = true; btnRegister.Enabled = true; if (btnLicenseOnly != null) btnLicenseOnly.Enabled = true; }
         }
 
-        // Login tab: user / pass -> login. Shows actual response in status.
         private async void btnLogin_Click(object sender, EventArgs e)
         {
             if (busy) return;
-            string user = txtUsernameLogin.Text.Trim();
-            string pass = txtPasswordLogin.Text;
-            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(pass))
-            {
-                SetStatus("Enter username and password.", isError: true);
-                return;
-            }
+            string user = txtUsernameLogin.Text.Trim(); string pass = txtPasswordLogin.Text;
+            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(pass)) { SetStatus("Enter username and password.", isError: true); return; }
             if (auth == null) auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
-            if (!auth.Initialized)
-            {
-                SetStatus("Re-init...", isError: false);
-                try { await auth.InitAsync(); } catch (Exception ex) { SetStatus($"init failed: {ex.Message}", isError: true); return; }
-            }
-            busy = true;
-            btnLogin.Enabled = false;
-            SetStatus($"login {user} ...");
+            if (!auth.Initialized) { SetStatus("Re-init...", isError: false); try { await auth.InitAsync(); } catch (Exception ex) { SetStatus($"init failed: {ex.Message}", isError: true); return; } }
+            busy = true; btnLogin.Enabled = false; SetStatus($"login {user} ...");
             try
             {
                 var data = await auth.LoginAsync(user, pass);
-                // Login success — show actual server message + session info (auth.response.message has real API message)
-                string srvMsg = auth.response.message;
-                if (string.IsNullOrEmpty(srvMsg) && data != null && data.TryGetValue("message", out var m) && m != null) srvMsg = m.ToString();
+                string srvMsg = auth.response.message; if (string.IsNullOrEmpty(srvMsg) && data != null && data.TryGetValue("message", out var m) && m != null) srvMsg = m.ToString();
                 if (string.IsNullOrEmpty(srvMsg)) srvMsg = "Login successful";
                 SetStatus($"{srvMsg} — user {user} (session {auth.SessionToken?.Substring(0, Math.Min(12, auth.SessionToken.Length))}...)", isOk: true);
+                UpdateDashboard(); tabAuth.SelectedTab = tabDashboard;
             }
-            catch (EllenAuthException ex)
-            {
-                string detail = auth?.response?.message ?? ex.Message;
-                SetStatus($"login failed: {detail}", isError: true);
-            }
-            catch (Exception ex)
-            {
-                SetStatus($"login error: {ex.Message}", isError: true);
-            }
-            finally
-            {
-                busy = false;
-                btnLogin.Enabled = true;
-            }
+            catch (EllenAuthException ex) { SetStatus($"login failed: {auth?.response?.message ?? ex.Message}", isError: true); }
+            catch (Exception ex) { SetStatus($"login error: {ex.Message}", isError: true); }
+            finally { busy = false; btnLogin.Enabled = true; }
         }
 
-        // Register tab: user / pass / key -> register. Key is used to create the entered user/pass.
-        // If register success, then login the user the first time as they registered already, else proper status.
         private async void btnRegister_Click(object sender, EventArgs e)
         {
             if (busy) return;
-            string user = txtUsernameReg.Text.Trim();
-            string pass = txtPasswordReg.Text;
-            string key = txtKeyReg.Text.Trim();
-
-            if (string.IsNullOrWhiteSpace(user) || user.Length < 3)
-            {
-                SetStatus("Enter username (3-32 chars).", isError: true);
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(pass) || pass.Length < 4)
-            {
-                SetStatus("Enter password (4-64 chars).", isError: true);
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(key) || !key.StartsWith("RAFF-"))
-            {
-                SetStatus("Enter valid license key (RAFF-XXXX...).", isError: true);
-                return;
-            }
+            string user = txtUsernameReg.Text.Trim(); string pass = txtPasswordReg.Text; string key = txtKeyReg.Text.Trim();
+            if (string.IsNullOrWhiteSpace(user) || user.Length < 3) { SetStatus("Enter username (3-32 chars).", isError: true); return; }
+            if (string.IsNullOrWhiteSpace(pass) || pass.Length < 4) { SetStatus("Enter password (4-64 chars).", isError: true); return; }
+            if (string.IsNullOrWhiteSpace(key) || !key.StartsWith("RAFF-")) { SetStatus("Enter valid license key (RAFF-XXXX...).", isError: true); return; }
             if (auth == null) auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
-            if (!auth.Initialized)
-            {
-                SetStatus("Re-init...", isError: false);
-                try { await auth.InitAsync(); } catch (Exception ex) { SetStatus($"init failed: {ex.Message}", isError: true); return; }
-            }
-
-            busy = true;
-            btnRegister.Enabled = false;
-            SetStatus($"register {user} with key {key.Substring(0, Math.Min(12, key.Length))}...");
-
+            if (!auth.Initialized) { SetStatus("Re-init...", isError: false); try { await auth.InitAsync(); } catch (Exception ex) { SetStatus($"init failed: {ex.Message}", isError: true); return; } }
+            busy = true; btnRegister.Enabled = false; SetStatus($"register {user} with key {key.Substring(0, Math.Min(12, key.Length))}...");
             try
             {
-                // 1) Register — key creates the user
                 var regData = await auth.RegisterAsync(user, pass, key);
-                string regMsg = auth.response.message;
-                if (string.IsNullOrEmpty(regMsg) && regData != null && regData.TryGetValue("message", out var rm) && rm != null) regMsg = rm.ToString();
+                string regMsg = auth.response.message; if (string.IsNullOrEmpty(regMsg) && regData != null && regData.TryGetValue("message", out var rm) && rm != null) regMsg = rm.ToString();
                 if (string.IsNullOrEmpty(regMsg)) regMsg = "Registered";
                 SetStatus($"{regMsg} — now logging in {user} ...");
-
-                // 2) If register success, then login the user the first time as they registered already
                 try
                 {
                     var loginData = await auth.LoginAsync(user, pass);
-                    string loginMsg = auth.response.message;
-                    if (string.IsNullOrEmpty(loginMsg) && loginData != null && loginData.TryGetValue("message", out var lm) && lm != null) loginMsg = lm.ToString();
+                    string loginMsg = auth.response.message; if (string.IsNullOrEmpty(loginMsg) && loginData != null && loginData.TryGetValue("message", out var lm) && lm != null) loginMsg = lm.ToString();
                     if (string.IsNullOrEmpty(loginMsg)) loginMsg = "Login successful";
                     SetStatus($"{loginMsg} — welcome {user} (session {auth.SessionToken?.Substring(0, Math.Min(12, auth.SessionToken.Length))}...)", isOk: true);
-                    // Optional: switch to Login tab after success
-                    tabAuth.SelectedTab = tabLogin;
-                    txtUsernameLogin.Text = user;
-                    txtPasswordLogin.Text = pass;
+                    tabAuth.SelectedTab = tabDashboard; txtUsernameLogin.Text = user; txtPasswordLogin.Text = pass; UpdateDashboard();
                 }
-                catch (EllenAuthException lex)
-                {
-                    // Register succeeded but auto-login failed — still show register success + login failure reason
-                    string detail = auth?.response?.message ?? lex.Message;
-                    SetStatus($"registered but auto-login failed: {detail}", isError: true);
-                }
+                catch (EllenAuthException lex) { SetStatus($"registered but auto-login failed: {auth?.response?.message ?? lex.Message}", isError: true); }
             }
             catch (EllenAuthException ex)
             {
                 string detail = auth?.response?.message ?? ex.Message;
-                // If timeout but user may have been created (server inserted before response), try login as fallback
                 bool isTimeout = detail.ToLower().Contains("timeout") || detail.ToLower().Contains("canceled") || detail.ToLower().Contains("cancelled");
                 if (isTimeout)
                 {
-                    SetStatus($"register timeout — checking if account was created, trying login...", isError: false);
-                    try
-                    {
-                        var loginData = await auth.LoginAsync(user, pass);
-                        string loginMsg = auth.response.message;
-                        if (string.IsNullOrEmpty(loginMsg) && loginData != null && loginData.TryGetValue("message", out var lm2) && lm2 != null) loginMsg = lm2.ToString();
-                        if (string.IsNullOrEmpty(loginMsg)) loginMsg = "Login successful";
-                        SetStatus($"{loginMsg} — welcome {user} (recovered from timeout, session {auth.SessionToken?.Substring(0, Math.Min(12, auth.SessionToken.Length))}...)", isOk: true);
-                        tabAuth.SelectedTab = tabLogin;
-                        txtUsernameLogin.Text = user;
-                        txtPasswordLogin.Text = pass;
-                        return;
-                    }
-                    catch (Exception lex2)
-                    {
-                        // Login fallback also failed — show original register timeout plus login reason
-                        string loginDetail = (lex2 as EllenAuthException)?.Message ?? lex2.Message;
-                        SetStatus($"register timeout: {detail} — login fallback also failed: {loginDetail}. Try Login tab manually.", isError: true);
-                        return;
-                    }
+                    SetStatus($"register timeout — trying login...", isError: false);
+                    try { var loginData = await auth.LoginAsync(user, pass); string loginMsg = auth.response.message; if (string.IsNullOrEmpty(loginMsg) && loginData != null && loginData.TryGetValue("message", out var lm2) && lm2 != null) loginMsg = lm2.ToString(); SetStatus($"{loginMsg} — welcome {user} (recovered)", isOk: true); tabAuth.SelectedTab = tabDashboard; UpdateDashboard(); return; }
+                    catch (Exception lex2) { SetStatus($"register timeout: {detail} — login fallback failed: {(lex2 as EllenAuthException)?.Message ?? lex2.Message}", isError: true); return; }
                 }
                 SetStatus($"register failed: {detail}", isError: true);
             }
             catch (Exception ex)
             {
-                string msg = ex.Message;
-                bool isTimeout = msg.ToLower().Contains("canceled") || msg.ToLower().Contains("timeout");
-                if (isTimeout)
-                {
-                    SetStatus("register timeout — trying login fallback...", isError: false);
-                    try
-                    {
-                        var loginData = await auth.LoginAsync(user, pass);
-                        string loginMsg = auth.response.message;
-                        if (string.IsNullOrEmpty(loginMsg) && loginData != null && loginData.TryGetValue("message", out var lm3) && lm3 != null) loginMsg = lm3.ToString();
-                        SetStatus($"{loginMsg} — welcome {user}", isOk: true);
-                        return;
-                    }
-                    catch { }
-                }
+                string msg = ex.Message; bool isTimeout = msg.ToLower().Contains("canceled") || msg.ToLower().Contains("timeout");
+                if (isTimeout) { SetStatus("register timeout — trying login fallback...", isError: false); try { var loginData = await auth.LoginAsync(user, pass); string loginMsg = auth.response.message; if (string.IsNullOrEmpty(loginMsg) && loginData != null && loginData.TryGetValue("message", out var lm3) && lm3 != null) loginMsg = lm3.ToString(); SetStatus($"{loginMsg} — welcome {user}", isOk: true); return; } catch { } }
                 SetStatus($"register error: {msg}", isError: true);
             }
-            finally
+            finally { busy = false; btnRegister.Enabled = true; }
+        }
+
+        private async void btnLicenseOnly_Click(object sender, EventArgs e)
+        {
+            if (busy) return;
+            string key = txtLicenseOnly.Text.Trim();
+            if (string.IsNullOrWhiteSpace(key) || !key.StartsWith("RAFF-")) { SetStatus("Enter valid RAFF- key for license-only auth.", isError: true); return; }
+            if (auth == null) auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
+            if (!auth.Initialized) { try { await auth.InitAsync(); } catch (Exception ex) { SetStatus($"init failed: {ex.Message}", isError: true); return; } }
+            busy = true; btnLicenseOnly.Enabled = false; SetStatus($"license {key.Substring(0, Math.Min(12, key.Length))}...");
+            try
             {
-                busy = false;
-                btnRegister.Enabled = true;
+                var data = await auth.LicenseAsync(key);
+                string msg = auth.response.message; if (string.IsNullOrEmpty(msg) && data != null && data.TryGetValue("message", out var m) && m != null) msg = m.ToString();
+                if (string.IsNullOrEmpty(msg)) msg = "License validated";
+                SetStatus($"{msg} — level {auth.user_data?.subscriptions?.Count >0 ? auth.user_data.subscriptions[0].subscription : "?"} (session {auth.SessionToken?.Substring(0, Math.Min(12, auth.SessionToken.Length))}...)", isOk: true);
+                UpdateDashboard(); tabAuth.SelectedTab = tabDashboard;
             }
+            catch (EllenAuthException ex) { SetStatus($"license failed: {auth?.response?.message ?? ex.Message}", isError: true); }
+            catch (Exception ex) { SetStatus($"license error: {ex.Message}", isError: true); }
+            finally { busy = false; btnLicenseOnly.Enabled = true; }
+        }
+
+        private async void btnLogOut_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Not logged in.", isError: true); return; }
+            try { await auth.logoutAsync(); SetStatus("Logged out — session invalidated.", isOk: true); UpdateDashboard(); } catch (EllenAuthException ex) { SetStatus($"logout failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"logout error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnChangeUser_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to change username.", isError: true); return; }
+            string newUser = PromptForInput("Enter new username (3-32 chars):", "Change Username", auth.user_data?.username ?? "");
+            if (string.IsNullOrWhiteSpace(newUser)) return;
+            try { await auth.changeUsernameAsync(newUser); SetStatus($"Username changed to {newUser}", isOk: true); UpdateDashboard(); } catch (EllenAuthException ex) { SetStatus($"changeUsername failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"changeUsername error: {ex.Message}", isError: true); }
+        }
+
+        private string PromptForInput(string prompt, string title, string defaultVal)
+        {
+            Form p = new Form() { Width = 380, Height = 150, FormBorderStyle = FormBorderStyle.FixedDialog, Text = title, StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false };
+            Label l = new Label() { Left = 14, Top = 14, Width = 340, Text = prompt, AutoSize = false };
+            TextBox t = new TextBox() { Left = 14, Top = 36, Width = 340, Text = defaultVal };
+            Button ok = new Button() { Text = "OK", Left = 188, Top = 72, Width = 80, DialogResult = DialogResult.OK };
+            Button cancel = new Button() { Text = "Cancel", Left = 274, Top = 72, Width = 80, DialogResult = DialogResult.Cancel };
+            p.Controls.Add(l); p.Controls.Add(t); p.Controls.Add(ok); p.Controls.Add(cancel);
+            p.AcceptButton = ok; p.CancelButton = cancel;
+            return p.ShowDialog() == DialogResult.OK ? t.Text.Trim() : null;
+        }
+
+        private async void btnSelfBan_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to self-ban.", isError: true); return; }
+            var res = MessageBox.Show("Self-ban this HWID/IP? This will block future logins.", "Confirm Ban", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (res != DialogResult.Yes) return;
+            try { await auth.banAsync("self-ban via WinForms"); SetStatus("Self-ban executed — HWID blacklisted.", isOk: true); } catch (EllenAuthException ex) { SetStatus($"ban failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"ban error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnFetchOnline_Click(object sender, EventArgs e)
+        {
+            if (auth == null) { SetStatus("Init first.", isError: true); return; }
+            try
+            {
+                var users = await auth.fetchOnlineAsync();
+                string msg = $"Online: {users.Count} users";
+                if (users.Count > 0) msg += " — " + string.Join(", ", users.ConvertAll(u => u.credential ?? u.hwid));
+                SetStatus(msg, isOk: true);
+                UpdateDashboard();
+            }
+            catch (EllenAuthException ex) { SetStatus($"fetchOnline failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"fetchOnline error: {ex.Message}", isError: true); }
+        }
+
+        // Vars & Files
+        private async void btnGetVar_Click(object sender, EventArgs e)
+        {
+            if (auth == null) auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
+            string varId = txtVarId.Text.Trim(); if (string.IsNullOrWhiteSpace(varId)) { lblVarResult.Text = "Result: enter var_id"; return; }
+            try { string val = await auth.varAsync(varId); lblVarResult.Text = $"Result: {val}"; SetStatus($"var {varId} fetched", isOk: true); }
+            catch (EllenAuthException ex) { lblVarResult.Text = $"Result: {ex.Message}"; SetStatus($"var failed: {ex.Message}", isError: true); }
+            catch (Exception ex) { lblVarResult.Text = $"Result: {ex.Message}"; SetStatus($"var error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnSetUserVar_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to set user var.", isError: true); return; }
+            string k = txtUserVarKey.Text.Trim(); string v = txtUserVarValue.Text;
+            if (string.IsNullOrWhiteSpace(k)) { SetStatus("Enter user var key.", isError: true); return; }
+            try { bool ok = await auth.setvar(k, v); if (ok) SetStatus($"setvar {k} OK", isOk: true); } catch (EllenAuthException ex) { SetStatus($"setvar failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"setvar error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnGetUserVar_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to get user var.", isError: true); return; }
+            string k = txtUserVarKey.Text.Trim(); if (string.IsNullOrWhiteSpace(k)) { SetStatus("Enter var key to get.", isError: true); return; }
+            try { string val = await auth.getvar(k); txtUserVarValue.Text = val; SetStatus($"getvar {k} = {val}", isOk: true); } catch (EllenAuthException ex) { SetStatus($"getvar failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"getvar error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnDownloadFile_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to download.", isError: true); return; }
+            string fid = txtFileId.Text.Trim(); if (string.IsNullOrWhiteSpace(fid)) { SetStatus("Enter file ID.", isError: true); return; }
+            try
+            {
+                byte[] data = await auth.downloadAsync(fid);
+                string path = Path.Combine(Path.GetTempPath(), fid + ".bin");
+                bool hasSaveDlg = false;
+                try
+                {
+                    using (var dlg = new SaveFileDialog() { FileName = fid + ".bin", Filter = "All files (*.*)|*.*", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop) })
+                    {
+                        if (dlg.ShowDialog() == DialogResult.OK) { File.WriteAllBytes(dlg.FileName, data); SetStatus($"Downloaded {data.Length} bytes to {dlg.FileName}", isOk: true); hasSaveDlg = true; }
+                    }
+                } catch { }
+                if (!hasSaveDlg) { File.WriteAllBytes(path, data); SetStatus($"Downloaded {data.Length} bytes to temp: {path}", isOk: true); }
+            }
+            catch (EllenAuthException ex) { SetStatus($"download failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"download error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnWebhookTest_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first for webhook.", isError: true); return; }
+            try
+            {
+                string resp = await auth.webhookAsync("test", "", "hello from WinForms", "text/plain");
+                SetStatus($"webhook response: {(resp ?? "").Substring(0, Math.Min(80, (resp ?? "").Length))}", isOk: true);
+            }
+            catch (EllenAuthException ex) { SetStatus($"webhook failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"webhook error: {ex.Message}", isError: true); }
+        }
+
+        // Chat
+        private async void btnChatSend_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to chat.", isError: true); return; }
+            string channel = txtChannel.Text.Trim(); if (string.IsNullOrWhiteSpace(channel)) channel = "general";
+            string msg = txtChatInput.Text.Trim(); if (string.IsNullOrWhiteSpace(msg)) { SetStatus("Enter message.", isError: true); return; }
+            try { bool ok = await auth.chatsendAsync(msg, channel); if (ok) { txtChatInput.Text = ""; SetStatus($"chat sent to #{channel}", isOk: true); await RefreshChat(); } }
+            catch (EllenAuthException ex) { SetStatus($"chatsend failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"chatsend error: {ex.Message}", isError: true); }
+        }
+
+        private async void btnChatRefresh_Click(object sender, EventArgs e) { await RefreshChat(); }
+
+        private async Task RefreshChat()
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to fetch chat.", isError: true); return; }
+            string channel = txtChannel.Text.Trim(); if (string.IsNullOrWhiteSpace(channel)) channel = "general";
+            try
+            {
+                var msgs = await auth.chatgetAsync(channel);
+                lstChatLog.Items.Clear();
+                foreach (var m in msgs) lstChatLog.Items.Add($"[{m.timestamp ?? ""}] {m.sender}: {m.message}");
+                if (msgs.Count > 0) lstChatLog.TopIndex = lstChatLog.Items.Count - 1;
+                SetStatus($"chat #{channel}: {msgs.Count} messages", isOk: true);
+            }
+            catch (EllenAuthException ex) { SetStatus($"chatget failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"chatget error: {ex.Message}", isError: true); }
         }
     }
 }

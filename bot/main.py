@@ -94,7 +94,7 @@ class RaffBot(commands.AutoShardedBot):
                 from common.console import success as _succ, info as _info
                 _succ(f"{settings.auth_name} READY — {self.user}  •  ID {self.user.id}  •  Shards {shards}  •  Guilds {guilds}  •  {latency}", extra="shard 0" if shards==1 else f"{shards} shards")
                 _info(f"Invite: {settings.bot_invite_link}")
-                _info(f"Commands: website signup → /connect → /details → /app-create  •  /help  •  Voice: /join /247 /leave")
+                _info(f"Commands: website signup → /connect code:<code> → /details → /app-create  •  /help  •  Voice: /join /247 /leave")
             else:
                 raise ImportError
         except:
@@ -105,7 +105,7 @@ class RaffBot(commands.AutoShardedBot):
                 print(f"{GRAY}  ----------------------------------------------------------{RESET}")
                 print(f"  {CYAN}* Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
                 print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
-                print(f"  {BRAND_NEON}* Commands{RESET}  {WHITE}website signup -> /connect -> /details -> /app-create{RESET} {GRAY}|  /help{RESET}")
+                print(f"  {BRAND_NEON}* Commands{RESET}  {WHITE}website signup -> /connect code:<code> -> /details -> /app-create{RESET} {GRAY}|  /help{RESET}")
                 print()
             else:
                 print()
@@ -113,7 +113,7 @@ class RaffBot(commands.AutoShardedBot):
                 print(f"{GRAY}  ──────────────────────────────────────────────────────────{RESET}")
                 print(f"  {CYAN}● Bot{RESET}   {WHITE}{self.user}{RESET} {GRAY}guilds {guilds}  latency {latency}  shards {shards}{RESET}")
                 print(f"  {GRAY}  Invite: {settings.bot_invite_link}{RESET}")
-                print(f"  {BRAND_NEON}● Commands{RESET}  {WHITE}website signup → /connect → /details → /app-create{RESET} {GRAY}•  /help{RESET}")
+                print(f"  {BRAND_NEON}● Commands{RESET}  {WHITE}website signup → /connect code:<code> → /details → /app-create{RESET} {GRAY}•  /help{RESET}")
                 print()
         # Global appearance from .env — status + rotating status texts every 10s
         # BOT_STATUS: online/idle/dnd/invisible/streaming, BOT_STREAM_URL required for streaming, BOT_STATUSES array
@@ -265,7 +265,7 @@ class RaffBot(commands.AutoShardedBot):
                 description=f"Hey {message.author.mention}!\n\n"
                             f"{emojis.INFO} **How to use:**\n"
                             f"Website `https://yourdomain.com/signup` → create account\n"
-                            f"`/connect` → link Discord to website\n"
+                            f"`/connect code:<code>` → link Discord (10-min code from Settings → Discord Linking)\n"
                             f"`/details` → see your credentials + apps\n"
                             f"`/app-create` → make application\n"
                             f"`/key-create` → make `RAFF-XXXX` keys\n"

@@ -258,6 +258,20 @@ async def _get_client_by_token(token: str):
         raise HTTPException(status_code=401, detail="Token expired, sign in again")
     return client
 
+async def _require_premium(client: dict):
+    """Premium gate for Variables (reusable pattern) — owners bypass"""
+    if client.get("premium"):
+        return
+    # Owner bypass: discord_id in OWNER_IDS
+    try:
+        from api.helpers import is_owner_discord
+        did = client.get("discord_id")
+        if did and is_owner_discord(did):
+            return
+    except: pass
+    # Check limits.features.vars fallback? if premium false, deny
+    raise HTTPException(status_code=402, detail="Premium required — Variables is premium-only. Upgrade to access.")
+
 def _parse_pagination(request: Request, default_size: int = 15):
     """Parse page/pageSize query params, default 15. Returns page, pageSize, skip."""
     try:
@@ -334,6 +348,84 @@ async def web_app_create(request: Request):
         pass
     return {"success": True, "app": app}
 
+@router.post("/apps/version")
+async def web_app_version_update(request: Request):
+    """Task 6: Per-app version update — PATCH /apps/{app_id}/version equivalent (POST for convenience)"""
+    body = await request.json()
+    token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
+    client = await _get_client_by_token(token)
+    app_name = body.get("app_name") or body.get("name") or body.get("app_id")
+    version = body.get("version") or body.get("new_version")
+    if not app_name or not version:
+        raise HTTPException(status_code=400, detail="app_name and version required")
+    version = str(version).strip()
+    if not version or len(version) > 32:
+        raise HTTPException(status_code=400, detail="version 1-32 chars")
+    from api.helpers import update_app_version, get_app
+    # Try resolve by name first, then by id
+    app = await get_app(app_name, client["ownerid"])
+    if not app and len(app_name) == 36:
+        # try id lookup via mongo
+        from api.mongo import get_mongo
+        m = get_mongo()
+        doc = await m.applications.find_one({"_id": app_name, "ownerid": client["ownerid"]})
+        if doc:
+            app_name = doc["name"]
+            app = doc
+    if not app:
+        raise HTTPException(status_code=404, detail="App not found")
+    ok, msg = await update_app_version(app_name if isinstance(app, dict) and "name" in app else app_name, client["ownerid"], version)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    try:
+        from common.webhook import log_application
+        await log_application("App Version Update (Web)", client.get("discord_id") or client["ownerid"], app_name, f"version -> {version} via per-app web")
+    except:
+        pass
+    return {"success": True, "message": f"App {app_name} version updated to {version}", "version": version}
+
+@router.patch("/apps/{app_id}/version")
+async def web_app_version_patch(app_id: str, request: Request):
+    """Task 6: PATCH /apps/{app_id}/version — per-app version update (spec)"""
+    body = await request.json() if request.headers.get("content-type","").count("application/json") else {}
+    token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
+    client = await _get_client_by_token(token)
+    version = body.get("version") or body.get("new_version") or request.query_params.get("version")
+    if not version:
+        raise HTTPException(status_code=400, detail="version required")
+    version = str(version).strip()
+    if not version or len(version) > 32:
+        raise HTTPException(status_code=400, detail="version 1-32 chars")
+    from api.helpers import update_app_version, get_app
+    # app_id may be name or uuid
+    app = await get_app(app_id, client["ownerid"])
+    if not app:
+        from api.mongo import get_mongo
+        m = get_mongo()
+        doc = await m.applications.find_one({"_id": app_id, "ownerid": client["ownerid"]})
+        if doc:
+            app = doc
+            app_id = doc["name"]
+        else:
+            # also try find by _id without owner filter for owner fallback?
+            doc2 = await m.applications.find_one({"_id": app_id})
+            if doc2 and doc2.get("ownerid") == client["ownerid"]:
+                app = doc2
+                app_id = doc2["name"]
+    if not app:
+        raise HTTPException(status_code=404, detail="App not found")
+    # Determine app_name for helper
+    app_name = app.get("name") if isinstance(app, dict) else app_id
+    ok, msg = await update_app_version(app_name, client["ownerid"], version)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    try:
+        from common.webhook import log_application
+        await log_application("App Version PATCH (Web)", client.get("discord_id") or client["ownerid"], app_name, f"version -> {version} via PATCH")
+    except:
+        pass
+    return {"success": True, "message": f"App {app_name} version updated to {version}", "version": version}
+
 @router.get("/subs")
 async def web_subs(request: Request):
     token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
@@ -360,11 +452,11 @@ async def web_sub_create(request: Request):
     body = await request.json()
     token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
     client = await _get_client_by_token(token)
-    name = body.get("name"); level = body.get("level",1)
+    name = body.get("name"); level = body.get("level",0)
     if not name: raise HTTPException(status_code=400, detail="name required")
     try:
         level=int(level)
-    except: raise HTTPException(status_code=400, detail="level 1-9999")
+    except: raise HTTPException(status_code=400, detail="level 0-9999")
     from api.helpers import create_subscription
     try:
         sub = await create_subscription(client["ownerid"], name, level, created_by=client.get("discord_id"))
@@ -384,6 +476,28 @@ async def web_keys_create(request: Request):
     app_name = body.get("app_name")
     amount = int(body.get("amount",1))
     subscription = body.get("subscription","default")
+    # Task 2 — raw suffix mode: accept custom_suffix (raw), construct RAFF-{suffix}
+    raw_suffix = body.get("custom_suffix")
+    if raw_suffix is None:
+        raw_suffix = body.get("custom_key") if body.get("custom_key") is not None else body.get("customKey")
+    # Normalize to string; empty => no custom (generate random)
+    custom_suffix = str(raw_suffix).strip() if raw_suffix is not None else ""
+    # If legacy full key was sent (RAFF-XXXX...), strip prefix to get suffix for backward compat
+    if custom_suffix and custom_suffix.upper().startswith("RAFF-"):
+        custom_suffix = custom_suffix[5:].strip()
+    custom_key = None  # will hold final full key RAFF-{suffix} if custom
+    if custom_suffix:
+        import re
+        # Permissive raw-suffix validation: 1-32 chars A-Za-z0-9_-
+        if not re.match(r"^[A-Za-z0-9_-]{1,32}$", custom_suffix):
+            raise HTTPException(status_code=400, detail="Custom suffix must match ^[A-Za-z0-9_-]{1,32}$ (1-32 chars, letters, digits, '_' or '-', no spaces). Got: '{}'".format(custom_suffix[:32]))
+        custom_key = f"RAFF-{custom_suffix}"
+        # Check duplicate on full key
+        from api.helpers import get_license
+        existing_key = await get_license(custom_key)
+        if existing_key:
+            raise HTTPException(status_code=409, detail="Custom key already exists")
+        amount = 1
     if not app_name: raise HTTPException(status_code=400, detail="app_name required")
     from api.helpers import create_licenses, get_app, can_create_keys
     from api.mongo import get_mongo as _getm
@@ -402,13 +516,57 @@ async def web_keys_create(request: Request):
                 existing = await m.licenses.count_documents({"app_name": app_name, "ownerid": client["ownerid"]})
                 if existing + amount > max_keys:
                     raise HTTPException(status_code=403, detail=f"Limit: {max_keys} keys per app (currently {existing}). Upgrade to premium.")
-    keys = await create_licenses(app_name, client["ownerid"], amount, subscription=subscription, created_by_discord=client.get("discord_id"))
+    if custom_key:
+        # Create single custom key via helper (inject custom key)
+        from api.helpers import create_licenses
+        # Temporarily create one, then replace key value
+        keys = await create_licenses(app_name, client["ownerid"], 1, subscription=subscription, created_by_discord=client.get("discord_id"))
+        # Update the generated key to custom_key
+        from api.mongo import get_mongo
+        from api.helpers import get_license as _get_lic
+        gen_key = keys[0]["key"]
+        # Update license doc to custom key
+        m = get_mongo()
+        await m.licenses.update_one({"key": gen_key, "ownerid": client["ownerid"], "app_name": app_name}, {"$set": {"key": custom_key}})
+        keys[0]["key"] = custom_key
+        try:
+            # also update id? keep same
+            pass
+        except:
+            pass
+    else:
+        keys = await create_licenses(app_name, client["ownerid"], amount, subscription=subscription, created_by_discord=client.get("discord_id"))
+    # Task 1: handle expires_at override if provided (null/“0” => lifetime, ISO => specific date)
+    if "expires_at" in body:
+        from api.helpers import parse_expires_at, utcnow
+        raw_exp = body.get("expires_at")
+        try:
+            exp_dt = parse_expires_at(raw_exp)
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        # Update all created keys to requested expiry
+        try:
+            from api.mongo import get_mongo as _gm2
+            m2 = _gm2()
+            for k in keys:
+                # compute duration_days for convenience (days until expiry)
+                dur = None
+                if exp_dt is not None:
+                    try:
+                        delta = exp_dt - utcnow()
+                        dur = max(0, int(delta.total_seconds() // 86400))
+                    except: dur = None
+                await m2.licenses.update_one({"key": k["key"]}, {"$set": {"expires_at": exp_dt, "duration_days": dur}})
+                k["expires_at"] = exp_dt
+                k["duration_days"] = dur
+        except Exception:
+            pass
     try:
         first_key = keys[0]["key"] if keys else None
-        await log_license("Key Create (Web)", client.get("discord_id") or client["ownerid"], app_name, first_key, f"amount {amount} subscription {subscription} via web")
+        await log_license("Key Create (Web)", client.get("discord_id") or client["ownerid"], app_name, first_key, f"amount {amount} subscription {subscription} expires {body.get('expires_at')} via web")
     except:
         pass
-    return {"success": True, "keys": keys}
+    return {"success": True, "keys": _sanitize(keys)}
 
 @router.get("/keys")
 async def web_keys_list(request: Request, app_name: str = ""):
@@ -447,16 +605,19 @@ async def web_users_create(request: Request):
     password = body.get("password")
     subscription = body.get("subscription","default")
     if not app_name or not username or not password: raise HTTPException(status_code=400, detail="app_name, username, password required")
+    if "expires_at" not in body:
+        raise HTTPException(status_code=422, detail="expires_at required (null or '0' for lifetime, or ISO-8601 datetime)")
+    expires_at_raw = body.get("expires_at")
     from api.helpers import create_user
     try:
-        user = await create_user(app_name, client["ownerid"], username, password, subscription=subscription)
+        user = await create_user(app_name, client["ownerid"], username, password, subscription=subscription, expires_at=expires_at_raw)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     try:
-        await log_admin("User Create (Web)", client.get("discord_id") or client["ownerid"], app_name, f"user {username} sub {user.get('subscription')} level {user.get('level')} via web")
+        await log_admin("User Create (Web)", client.get("discord_id") or client["ownerid"], app_name, f"user {username} sub {user.get('subscription')} level {user.get('level')} expires {user.get('expires_at')} via web")
     except:
         pass
-    return {"success": True, "user": user}
+    return {"success": True, "user": _sanitize(user)}
 
 @router.get("/users")
 async def web_users_list(request: Request, app_name: str = ""):
@@ -481,13 +642,14 @@ async def web_users_list(request: Request, app_name: str = ""):
         total = len(all_users)
         totalPages = (total + pageSize - 1)//pageSize if total else 1
         users = all_users[skip: skip+pageSize]
-    return {"success": True, "users": users, "total": total, "totalPages": totalPages, "page": page, "pageSize": pageSize, "count": len(users)}
+    return {"success": True, "users": _sanitize(users), "total": total, "totalPages": totalPages, "page": page, "pageSize": pageSize, "count": len(users)}
 
 @router.post("/vars/set")
 async def web_vars_set(request: Request):
     body = await request.json()
     token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
     client = await _get_client_by_token(token)
+    await _require_premium(client)
     app_name = body.get("app_name")
     var_id = body.get("var_id")
     value = body.get("value")
@@ -564,13 +726,12 @@ async def web_disconnect(request: Request):
     client = await _get_client_by_token(token)
     if not client.get("discord_id"):
         raise HTTPException(status_code=400, detail="Not linked to Discord")
-    m = get_mongo()
-    await m.clients.update_one({"_id": client["_id"]}, {"$unset": {"discord_id": "", "linked_at": ""}})
-    try:
-        await log_client("Disconnect (Web)", client.get("discord_id") or client["ownerid"], f"unlinked {client.get('email')} ownerid {client.get('ownerid')} via web disconnect")
-    except:
-        pass
-    return {"success": True, "message": f"Unlinked Discord {client.get('discord_id')} from {client.get('email')}"}
+    # Thin wrapper -> shared function (Bug 3)
+    from api.helpers import unlink_discord_account
+    ok, msg = await unlink_discord_account(client.get("discord_id"), initiated_by="web")
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"success": True, "message": msg}
 
 @router.post("/apps/delete")
 async def web_app_delete(request: Request):
@@ -750,7 +911,7 @@ async def web_key_edit(request: Request):
         upd["subscription"]=sub["name"]; upd["subscription_id"]=sub["id"]; upd["level"]=sub["level"]
     elif body.get("level") is not None:
         lvl=int(body.get("level")); 
-        if not 1 <= lvl <= 9999: raise HTTPException(status_code=400, detail="level 1-9999")
+        if not 0 <= lvl <= 9999: raise HTTPException(status_code=400, detail="level 0-9999")
         upd["level"]=lvl
     if body.get("extend_days") is not None:
         from datetime import datetime, timezone, timedelta
@@ -850,7 +1011,7 @@ async def web_user_edit(request: Request):
     upd={}
     if body.get("new_password"):
         pwd=body.get("new_password")
-        if len(pwd)<4 or len(pwd)>64: raise HTTPException(status_code=400, detail="password 4-64")
+        if len(pwd)<1 or len(pwd)>64: raise HTTPException(status_code=400, detail="password 1-64")
         upd["password_hash"]=hash_password(pwd)
     if body.get("subscription"):
         sub=await get_subscription(client["ownerid"], body.get("subscription").strip())
@@ -868,6 +1029,7 @@ async def web_user_edit(request: Request):
 async def web_vars_list(request: Request, app_name: str = ""):
     token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
     client = await _get_client_by_token(token)
+    await _require_premium(client)
     if not app_name: app_name=request.query_params.get("app_name","")
     if not app_name: raise HTTPException(status_code=400, detail="app_name required")
     page, pageSize, skip = _parse_pagination(request, 15)
@@ -891,6 +1053,7 @@ async def web_vars_delete(request: Request):
     body = await request.json()
     token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
     client = await _get_client_by_token(token)
+    await _require_premium(client)
     app_name=body.get("app_name"); var_id=body.get("var_id")
     if not app_name or not var_id: raise HTTPException(status_code=400, detail="app_name and var_id required")
     from api.mongo import get_mongo
@@ -1088,12 +1251,12 @@ async def web_client_update(request: Request):
                 raise HTTPException(status_code=400, detail="version 1-32 chars")
             m = get_mongo()
             await m.clients.update_one({"_id": client["_id"]}, {"$set": {"version": new_ver}})
-            await m.applications.update_many({"ownerid": client["ownerid"]}, {"$set": {"version": new_ver}})
+            # Task 6: don't cascade to applications — per-app version independent, deprecated account-level version kept for compat only
             try:
-                await log_client("Update Version (Web)", client["ownerid"], f"version {new_ver} via web")
+                await log_client("Update Version (Web) (deprecated account-only)", client["ownerid"], f"version {new_ver} via web (account only, no cascade)")
             except:
                 pass
-            return {"success": True, "message": f"Version {new_ver}"}
+            return {"success": True, "message": f"Version {new_ver} (account only, per-app independent)"}
         else:
             from api.helpers import update_client_version
             ok,msg=await update_client_version(client["discord_id"], new_ver)
@@ -1105,6 +1268,85 @@ async def web_client_update(request: Request):
             return {"success": True, "message": f"Version {msg}"}
     else:
         raise HTTPException(status_code=400, detail="what must be id|secret|version")
+
+@router.delete("/account")
+@router.post("/account/delete")
+async def web_account_delete(request: Request):
+    """Task 7: Account deletion — requires password + security_code, hard-delete cascade"""
+    # Support both DELETE and POST for frontend convenience
+    try:
+        body = await request.json()
+    except:
+        body = {}
+    token = request.headers.get("Authorization") or request.headers.get("X-Web-Token") or ""
+    client = await _get_client_by_token(token)
+    password = body.get("password") or body.get("password_hash")
+    security_code = body.get("security_code") or body.get("securityCode") or body.get("security_code_plain")
+    # Also check query params? No, require body
+    if not password or not security_code:
+        raise HTTPException(status_code=400, detail="password and security_code required")
+    from common.crypto import verify_password
+    # Generic error — don't indicate which field was wrong
+    pw_ok = False
+    sec_ok = False
+    try:
+        pw_ok = verify_password(password, client.get("password_hash","") or client.get("passwordHash","") or "")
+    except: pw_ok = False
+    try:
+        sec_ok = verify_password(security_code, client.get("security_code_hash","") or client.get("securityCodeHash","") or "")
+        # Fallback: check plain if hash missing (legacy)
+        if not sec_ok and client.get("security_code_plain"):
+            sec_ok = (security_code == client.get("security_code_plain"))
+    except: sec_ok = False
+    if not (pw_ok and sec_ok):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    ownerid = client["ownerid"]
+    # Hard-delete cascade — reuse helpers, best-effort transaction
+    from api.helpers import list_apps_by_ownerid, delete_app
+    from api.mongo import get_mongo
+    from datetime import datetime, timezone
+    m = get_mongo()
+    # Log intent before deletion (audit)
+    try:
+        from common.webhook import log_admin, log_client, log_owner
+        await log_owner("Account Delete Initiated", str(client.get("discord_id") or ownerid), ownerid, f"email {client.get('email')} ownerid {ownerid} requested hard-delete (password+security_code verified)")
+    except: pass
+    # Capture email for log after deletion
+    email = client.get("email","unknown")
+    discord_id = client.get("discord_id")
+    # Delete apps via helper (which cascades licenses, sessions, variables, blacklists)
+    try:
+        apps = await list_apps_by_ownerid(ownerid)
+        for a in apps:
+            try:
+                await delete_app(a["name"], ownerid)
+            except: pass
+            # Ensure users for app also removed (delete_app may miss users)
+            try: await m.users.delete_many({"app_name": a["name"], "ownerid": ownerid})
+            except: pass
+    except Exception as e:
+        print(f"[Account Delete] app cascade error: {e}")
+    # Delete remaining owner-scoped collections
+    for col in ["licenses", "users", "sessions", "variables", "blacklists", "subscriptions"]:
+        try: await m[col].delete_many({"ownerid": ownerid})
+        except: pass
+    # Also clean auxiliary collections if they exist
+    for col in ["user_vars", "logs"]:
+        try: await m[col].delete_many({"ownerid": ownerid})
+        except: pass
+    # Delete client itself (hard-delete)
+    try:
+        await m.clients.delete_one({"_id": client["_id"]})
+        # Also try by ownerid as fallback
+        await m.clients.delete_many({"ownerid": ownerid})
+    except: pass
+    # Log completion (after deletion, use ownerid string)
+    try:
+        from common.webhook import log_owner
+        await log_owner("Account Deleted", str(discord_id or ownerid), ownerid, f"email {email} ownerid {ownerid} hard-deleted at {datetime.now(timezone.utc).isoformat()} — cascade: apps, licenses, users, subs, sessions, blacklists")
+        print(f"[RAFF AUTH] Account hard-deleted ownerid {ownerid} email {email}")
+    except: pass
+    return {"success": True, "message": "Account deleted — all apps, keys, users, subscriptions, sessions, and blacklist entries have been hard-deleted."}
 
 @router.get("/stats")
 async def web_stats(request: Request):

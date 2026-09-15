@@ -29,3 +29,17 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def hwid_hash(hwid: str) -> str:
     return hashlib.sha256(hwid.strip().encode()).hexdigest()[:32]
+
+# Phase 1: Additive response signing (opt-in via X-Signature header, does not break plain clients)
+import hmac as _hmac
+import json as _json
+
+def generate_response_signature(secret: str, payload_data: dict) -> str:
+    """Generate SHA256 HMAC signature of serialized JSON payload for SDK tamper verification."""
+    canonical_json = _json.dumps(payload_data, sort_keys=True, separators=(',', ':'))
+    return _hmac.new(secret.encode('utf-8'), canonical_json.encode('utf-8'), hashlib.sha256).hexdigest()
+
+def verify_response_signature(secret: str, payload_data: dict, signature: str) -> bool:
+    """Verify HMAC signature (constant-time compare)."""
+    expected = generate_response_signature(secret, payload_data)
+    return _hmac.compare_digest(expected, signature)

@@ -33,16 +33,16 @@ async def sub_autocomplete(interaction: discord.Interaction, current: str):
 class SubscriptionsCog(commands.Cog):
     def __init__(self, bot): self.bot = bot
 
-    @app_commands.command(name="sub-create", description="Create subscription (shared across your apps) — level 1-9999")
-    @app_commands.describe(name="subscription name (unique per ownerid)", level="level 1-9999")
+    @app_commands.command(name="sub-create", description="Create subscription (shared across your apps) — level 0-9999")
+    @app_commands.describe(name="subscription name (unique per ownerid)", level="level 0-9999")
     async def sub_create(self, interaction: discord.Interaction, name: str, level: int):
         await interaction.response.defer(ephemeral=True)
         await init_mongo()
         client = await get_client_by_discord(str(interaction.user.id))
         if not client:
             await interaction.followup.send(embed=error_embed("Not registered", "Use `/register` first"), ephemeral=True); return
-        if not 1 <= level <= 9999:
-            await interaction.followup.send(embed=error_embed("Invalid level", "1-9999"), ephemeral=True); return
+        if not 0 <= level <= 9999:
+            await interaction.followup.send(embed=error_embed("Invalid level", "0-9999"), ephemeral=True); return
         try:
             sub = await create_subscription(client["ownerid"], name.strip(), level, created_by=str(interaction.user.id))
         except ValueError as ve:
@@ -67,7 +67,7 @@ class SubscriptionsCog(commands.Cog):
         await ensure_default_subscription(client["ownerid"])
         subs = await list_subscriptions(client["ownerid"])
         if not subs:
-            await interaction.followup.send(embed=brand_embed("No subscriptions", "No subscriptions yet — default 'default' level 1 will be auto-created"), ephemeral=True); return
+            await interaction.followup.send(embed=brand_embed("No subscriptions", "No subscriptions yet — default 'default' level 0 will be auto-created"), ephemeral=True); return
         e = brand_embed(f"Subscriptions ({len(subs)}) — FULL — ownerid {client['ownerid']}", f"Shared across all your apps — same hierarchy as applications")
         for s in subs:
             created = s.get("created_at")
@@ -103,7 +103,7 @@ class SubscriptionsCog(commands.Cog):
         client = await get_client_by_discord(str(interaction.user.id))
         if not client: await interaction.followup.send(embed=error_embed("Not registered",""), ephemeral=True); return
         if name.strip().lower() == "default":
-            await interaction.followup.send(embed=error_embed("Protected", "Cannot delete 'default' subscription (level 1)"), ephemeral=True); return
+            await interaction.followup.send(embed=error_embed("Protected", "Cannot delete 'default' subscription (level 0)"), ephemeral=True); return
         try:
             ok = await delete_subscription(client["ownerid"], name.strip())
         except ValueError as ve:
