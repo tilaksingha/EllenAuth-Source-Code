@@ -2,9 +2,31 @@
 Project Raff — ELLEN AUTH — Central Configuration
 All confidential/changeable via .env (per spec: every AI, mongo, token, app id, invite, support, webhooks)
 Branding: Project Raff (project) | ELLEN AUTH (auth system, public)
+Hosting-aware: .env_hosting priority, SERVER_PORT / PORT fallback, public-IP bind fix
 """
+import os
+from pathlib import Path
 from pydantic_settings import BaseSettings
 from pydantic import Field, field_validator
+
+# Hosting priority: .env_hosting overrides .env (bot-hosting.net / Pterodactyl)
+# Load order: .env_hosting (if exists) -> .env, with hosting taking precedence.
+try:
+    from dotenv import load_dotenv
+    _hosting_file = Path(".env_hosting")
+    _env_file = Path(".env")
+    if _hosting_file.exists():
+        # Hosting file exists — load it as override
+        load_dotenv(_hosting_file, override=True)
+        # Also load base .env for keys not in hosting but don't override hosting
+        if _env_file.exists():
+            load_dotenv(_env_file, override=False)
+    elif _env_file.exists():
+        load_dotenv(_env_file, override=False)
+except Exception:
+    pass
+
+_ENV_FILE = ".env_hosting" if Path(".env_hosting").exists() else ".env"
 
 class Settings(BaseSettings):
     # Branding (can be overridden via env if needed)
@@ -14,6 +36,14 @@ class Settings(BaseSettings):
     # API
     api_host: str = Field(default="0.0.0.0", alias="API_HOST")
     api_port: int = Field(default=8000, alias="API_PORT")
+    # Hosting ports — bot-hosting.net allocates primary as SERVER_PORT (fi16:26139)
+    # Also supports generic PORT (Heroku/Render) for portability
+    server_port: int | None = Field(default=None, alias="SERVER_PORT")
+    port: int | None = Field(default=None, alias="PORT")
+    # External / public info for display (never for binding)
+    public_host: str = Field(default="", alias="PUBLIC_HOST")
+    public_url: str = Field(default="", alias="PUBLIC_URL")
+    public_ip: str = Field(default="", alias="PUBLIC_IP")
     secret_key: str = Field(default="change-me-64-chars-random", alias="SECRET_KEY")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_expire_minutes: int = Field(default=1440, alias="JWT_EXPIRE_MINUTES")
@@ -70,7 +100,7 @@ class Settings(BaseSettings):
     webhook_7: str = Field(default="", alias="WEBHOOK_7")
 
     class Config:
-        env_file = ".env"
+        env_file = _ENV_FILE
         env_file_encoding = "utf-8"
         extra = "ignore"
 
@@ -81,6 +111,105 @@ class Settings(BaseSettings):
         if isinstance(v, str) and v.strip().isdigit():
             return int(v.strip())
         return v
+
+    # ── Hosting-aware effective host/port (FIX for Errno 99) ───────────────
+    @property
+    def effective_api_host(self) -> str:
+        """Always 0.0.0.0 inside containers — auto-corrects if user set public IP/host."""
+        raw = (self.api_host or "0.0.0.0").strip() or "0.0.0.0"
+        bad = set()
+        for v in [self.public_host, self.public_ip, os.getenv("PUBLIC_HOST",""), os.getenv("PUBLIC_IP",""),
+                  "37.27.141.177", "fi16.bot-hosting.cloud"]:
+            if v and v.strip():
+                bad.add(v.strip())
+        # Direct match or suffix
+        if raw in bad or raw.endswith(".bot-hosting.cloud") or "bot-hosting" in raw:
+            return "0.0.0.0"
+        # If raw looks like single public IPv4 not loopback/private, still force 0.0.0.0 for hosting
+        # Keep only safe binds
+        if raw in ("0.0.0.0", "127.0.0.1", "localhost"):
+            return raw
+        # If on hosting (SERVER_PORT set) and raw != 0.0.0.0, warn-correct to 0.0.0.0
+        if (self.server_port or os.getenv("SERVER_PORT") or os.getenv("PORT")) and raw not in ("0.0.0.0",):
+            # Non-zero host on hosting -> probably misconfigured public IP. Force safe bind.
+            # We don't print here to avoid import cycles; caller should log.
+            return "0.0.0.0"
+        return raw
+
+    @property
+    def effective_api_port(self) -> int:
+        """Priority: SERVER_PORT (bot-hosting.net) > PORT (generic) > API_PORT."""
+        # Check env first (most authoritative, handles dynamic panel allocation)
+        for key in ("SERVER_PORT", "PORT"):
+            val = os.getenv(key, "")
+            if val and str(val).strip().isdigit():
+                try:
+                    return int(str(val).strip())
+                except: pass
+        if self.server_port and isinstance(self.server_port, int) and 1 <= self.server_port <= 65535:
+            return self.server_port
+        if self.port and isinstance(self.port, int) and 1 <= self.port <= 65535:
+            return self.port
+        return self.api_port
+
+    @property
+    def external_host(self) -> str:
+        """Human-facing host (for docs links, not binding)."""
+        if self.public_host and self.public_host.strip():
+            return self.public_host.strip()
+        ext = os.getenv("PUBLIC_HOST","").strip() or os.getenv("PUBLIC_URL","").strip()
+        if ext:
+            # Strip protocol
+            ext = ext.replace("http://","").replace("https://","").split("/")[0].split(":")[0]
+            if ext:
+                return ext
+        # Heuristic: if hosting, return panel host from .env_hosting if known
+        if self.is_hosting and Path(".env_hosting").exists():
+            try:
+                for line in Path(".env_hosting").read_text().splitlines():
+                    if line.strip().startswith("PUBLIC_HOST="):
+                        val = line.split("=",1)[1].strip()
+                        if val: return val
+            except: pass
+        return "fi16.bot-hosting.cloud" if self.is_hosting else f"127.0.0.1"
+
+    @property
+    def external_port(self) -> int:
+        return self.effective_api_port
+
+    @property
+    def external_url(self) -> str:
+        h = self.external_host
+        p = self.external_port
+        proto = "https" if str(p) in ("443","8443") else "http"
+        return f"{proto}://{h}:{p}"
+
+    @property
+    def is_hosting(self) -> bool:
+        """True when running on bot-hosting.net / Pterodactyl (SERVER_PORT or .env_hosting exists)."""
+        if Path(".env_hosting").exists():
+            return True
+        if os.getenv("SERVER_PORT"):
+            return True
+        if self.environment.lower() == "production" and (self.server_port or self.public_host):
+            return True
+        return False
+
+    @property
+    def hosting_node(self) -> str:
+        """e.g. fi16 for display."""
+        h = self.external_host
+        if "." in h:
+            return h.split(".")[0]
+        return h or "local"
+
+    @property
+    def bind_display(self) -> str:
+        return f"{self.effective_api_host}:{self.effective_api_port}"
+
+    @property
+    def external_display(self) -> str:
+        return f"{self.external_host}:{self.external_port}"
 
     @property
     def owner_id_list(self) -> list[str]:

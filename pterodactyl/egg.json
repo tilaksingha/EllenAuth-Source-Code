@@ -29,8 +29,18 @@
   },
   "variables": [
     {
-      "name": "API Port",
-      "description": "Port for FastAPI (pterodactyl allocation)",
+      "name": "Server Port (Primary)",
+      "description": "Primary port allocated by bot-hosting.net (pterodactyl SERVER_PORT) — e.g., fi16:26139. Panel → Network → Exposed ports → Primary = SERVER_PORT. Code auto-prefers SERVER_PORT over API_PORT (fixes Errno 99). Leave 26139 for fi16 or match your panel allocation.",
+      "env_variable": "SERVER_PORT",
+      "default_value": "26139",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "API Port (Fallback)",
+      "description": "Fallback port if SERVER_PORT not set. On bot-hosting.net, SERVER_PORT (26139) is used; API_PORT is fallback for local dev (8000).",
       "env_variable": "API_PORT",
       "default_value": "8000",
       "user_viewable": true,

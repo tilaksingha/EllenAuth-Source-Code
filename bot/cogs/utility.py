@@ -146,8 +146,10 @@ class UtilityCog(commands.Cog):
             import aiohttp, time as t2
             start = t2.perf_counter()
             # Try localhost health; if not running, show N/A
-            # Use configured host/port
-            url = f"http://{settings.api_host if settings.api_host != '0.0.0.0' else '127.0.0.1'}:{settings.api_port}/health"
+            # Use effective host/port (hosting-aware: bind 0.0.0.0 -> 127.0.0.1 for local check)
+            bh = getattr(settings, "effective_api_host", settings.api_host)
+            bp = getattr(settings, "effective_api_port", settings.api_port)
+            url = f"http://{bh if bh != '0.0.0.0' else '127.0.0.1'}:{bp}/health"
             # Small timeout
             async with aiohttp.ClientSession() as sess:
                 async with sess.get(url, timeout=aiohttp.ClientTimeout(total=2)) as resp:

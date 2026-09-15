@@ -8,32 +8,54 @@ from fastapi.responses import JSONResponse
 from config import settings
 from api.mongo import init_mongo
 from api.routes import seller, customer, web_auth, discord_link, owner, security, demo
-from common.console import print_banner, print_panel, info, success, warn, step, GRAY, WHITE, RESET, CYAN, GREEN
+from common.console import print_banner, print_panel, print_hosting_diagnostics, hosting as log_hosting, info, success, warn, step, GRAY, WHITE, RESET, CYAN, GREEN, BRAND_NEON
+import os
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     print_banner()
-    print(f"{WHITE}  Booting API...{RESET}")
-    step(1,3, "Checking environment", "ok" if settings.mongodb_uri else "...")
-    step(2,3, "Connecting MongoDB 7", "...")
-    await init_mongo()
+    # Hosting-aware header
+    if settings.is_hosting:
+        log_hosting(f"Hosting detected: {settings.hosting_node} • {settings.external_host}:{settings.external_port} (SERVER_PORT) — bind {settings.bind_display}")
+        if settings.api_host != settings.effective_api_host:
+            warn(f"API_HOST corrected {settings.api_host} → {settings.effective_api_host} (Errno 99 prevention)")
+        print_hosting_diagnostics()
+    print(f"{WHITE}  Booting API...{RESET}  {GRAY}[{settings.environment}] {settings.bind_display} → {settings.external_display} {'☁ hosting' if settings.is_hosting else 'local'}{RESET}")
+    step(1,4, "Checking environment", "ok" if settings.mongodb_uri else "warn")
+    if settings.is_hosting:
+        success(f"Hosting env: {settings.hosting_node} • {settings.external_host}:{settings.external_port} via SERVER_PORT={os.getenv('SERVER_PORT', settings.effective_api_port)}  → bind {settings.bind_display}")
+    step(2,4, "Connecting MongoDB 7", "...")
+    try:
+        await init_mongo()
+    except Exception as e:
+        step(2,4, "Connecting MongoDB 7", "fail")
+        warn(f"Mongo init error: {e}")
+        raise
     # after init, show if mongo or fallback
     if settings.is_mongo:
-        step(2,3, "Connecting MongoDB 7", "ok")
+        step(2,4, "Connecting MongoDB 7", "ok")
         success("MongoDB 7 connected — raff_auth @ Atlas")
     else:
-        step(2,3, "Connecting MongoDB 7", "fallback")
+        step(2,4, "Connecting MongoDB 7", "fallback")
         warn("MONGODB_URI empty — using SQLite fallback (set for prod)")
-    step(3,3, "Loading routes seller+customer", "ok")
+    step(3,4, "Loading routes seller+customer", "ok")
+    step(4,4, "Demo accounts (7-day rotate)", "...")
     # Ensure demo accounts exist on boot (non-blocking)
     try:
         from api.routes.demo import ensure_demo_accounts
         await ensure_demo_accounts()
+        step(4,4, "Demo accounts (7-day rotate)", "ok")
         success("Demo accounts ready (rotate every 7 days)")
     except Exception as e:
+        step(4,4, "Demo accounts (7-day rotate)", "fail")
         warn(f"Demo accounts init failed: {e}")
-    success(f"API ready at http://{settings.api_host}:{settings.api_port}  docs /docs")
-    print_panel(settings.api_host, settings.api_port, settings.is_mongo, settings.discord_token)
+    # Stunning ready line with both internal & external
+    if settings.is_hosting:
+        success(f"API ready → bind http://{settings.bind_display}  •  public http://{settings.external_display}/docs  (node {settings.hosting_node} ☁)")
+        log_hosting(f"External docs: {settings.external_url}/docs  |  health {settings.external_url}/health")
+    else:
+        success(f"API ready at http://{settings.bind_display}  docs /docs")
+    print_panel(settings.effective_api_host, settings.effective_api_port, settings.is_mongo, settings.discord_token)
     # --- Bug 1 debug: print real route table to verify POST /api/discord/link-code ---
     try:
         from common.console import info as _info
@@ -167,4 +189,9 @@ async def global_handler(request: Request, exc: Exception):
 if __name__ == "__main__":
     import uvicorn
     print_banner()
-    uvicorn.run("api.main:app", host=settings.api_host, port=settings.api_port, reload=True)
+    # Hosting-aware reload run
+    h = settings.effective_api_host
+    p = settings.effective_api_port
+    if settings.is_hosting:
+        log_hosting(f"Reload → {h}:{p}  public {settings.external_display}")
+    uvicorn.run("api.main:app", host=h, port=p, reload=True)

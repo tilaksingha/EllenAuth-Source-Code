@@ -8,11 +8,12 @@ import asyncio, discord
 from discord.ext import commands
 from config import settings
 from api.mongo import init_mongo
-from common.console import print_banner, print_panel, info, success, warn, error, step, WHITE, RESET, GREEN, CYAN, GRAY, BRAND_NEON, IS_WIN
+from common.console import print_banner, print_panel, print_hosting_diagnostics, hosting as log_hosting, info, success, warn, error, step, WHITE, RESET, GREEN, CYAN, GRAY, BRAND_NEON, CYAN_BRIGHT, IS_WIN
 from common.webhook import log_shard
 import common.emojis as emojis
 
 import os
+import platform
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -41,7 +42,12 @@ class RaffBot(commands.AutoShardedBot):
 
     async def setup_hook(self):
         print_banner()
-        print(f"{WHITE}  Booting {settings.auth_name} ({settings.project_name})...{RESET}")
+        # Hosting badge for bot
+        if settings.is_hosting:
+            log_hosting(f"Bot booting on {settings.hosting_node} • API {settings.bind_display} → {settings.external_display}")
+            if settings.api_host != settings.effective_api_host:
+                warn(f"API_HOST corrected {settings.api_host} → {settings.effective_api_host} (hosting bind fix)")
+        print(f"{WHITE}  Booting {settings.auth_name} ({settings.project_name})...{RESET}  {GRAY}[{settings.environment}] Python {platform.python_version()} { '☁ hosting' if settings.is_hosting else 'local'}{RESET}")
         step(1,4, "Checking DISCORD_TOKEN", "ok" if settings.discord_token else "fail")
         if not settings.discord_token:
             error("DISCORD_TOKEN missing — bot disabled, API only")
@@ -79,17 +85,23 @@ class RaffBot(commands.AutoShardedBot):
         except Exception as e:
             step(4,4, "Syncing slash commands", "fail")
             error(f"Sync failed: {e}")
-        print_panel(settings.api_host, settings.api_port, settings.is_mongo, settings.discord_token)
+        print_panel(settings.effective_api_host, settings.effective_api_port, settings.is_mongo, settings.discord_token)
+        if settings.is_hosting:
+            success(f"Service panel ready — API public http://{settings.external_display}/docs  •  bind 0.0.0.0:{settings.effective_api_port} (node {settings.hosting_node})")
 
     async def on_ready(self):
         latency = f"{round(self.latency*1000)}ms" if self.latency else "--"
         guilds = len(self.guilds)
         shards = self.shard_count or 1
+        # Hosting-aware ready
+        if settings.is_hosting:
+            success(f"Hosting ONLINE — Node {settings.hosting_node} • Bind {settings.bind_display} → Public {settings.external_display} • {guilds} guilds • {latency}")
+            info(f"Docs: http://{settings.external_display}/docs  •  Health: http://{settings.external_display}/health")
         # Stunning, modern, professional ready banner — uses rich panel if available
         try:
             if _print_ready:
-                # Reuse common.console's stunning ready panel
-                _print_ready(settings.api_host, settings.api_port, settings.is_mongo, settings.discord_token, guilds=guilds, latency=latency)
+                # Reuse common.console's stunning ready panel (hosting-aware internally)
+                _print_ready(settings.effective_api_host, settings.effective_api_port, settings.is_mongo, settings.discord_token, guilds=guilds, latency=latency)
                 # Also log bot identity with new level helpers for extra sparkle
                 from common.console import success as _succ, info as _info
                 _succ(f"{settings.auth_name} READY — {self.user}  •  ID {self.user.id}  •  Shards {shards}  •  Guilds {guilds}  •  {latency}", extra="shard 0" if shards==1 else f"{shards} shards")
@@ -288,8 +300,10 @@ bot = RaffBot()
 
 async def main():
     print_banner()
+    if settings.is_hosting:
+        print_hosting_diagnostics()
     if not settings.discord_token:
-        error("Set DISCORD_TOKEN in .env — bot disabled")
+        error("Set DISCORD_TOKEN in .env / .env_hosting — bot disabled")
         while True:
             await asyncio.sleep(3600)
     async with bot:
