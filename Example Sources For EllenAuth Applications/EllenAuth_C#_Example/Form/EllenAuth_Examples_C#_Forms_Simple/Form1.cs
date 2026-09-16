@@ -9,16 +9,21 @@ namespace EllenAuth_Examples_C__Forms_Simple
 {
     public partial class Form1 : Form
     {
-        private const string APP_NAME = "hesco_bro";
-        private const string OWNER_ID = "SXRN87IKHO";
-        private const string APP_SECRET = "ec122ac06807ea0ec979d0675896302171e1e06f27217974b0f46f8a8ea58207";
-        private const string APP_VERSION = "999";
-        private const string API_URL = "http://localhost:8000";
+        private const string APP_NAME = "raff2";
+        private const string OWNER_ID = "TOUPPMTMC6";
+        private const string APP_SECRET = "501b3d87e2b03a5be7d44d80b6e5fdb46f4bd07f4bc3f1dbc35854019121757d";
+        private const string APP_VERSION = "2.5";
+        private const string API_URL = "http://fi16.bot-hosting.cloud:26139";
 
         private EllenAuth.EllenAuth auth;
         private bool busy = false;
 
-        public Form1() { InitializeComponent(); }
+        // Advanced / Seller / Web demo controls (programmatic, keeps Designer clean)
+        private TabPage tabAdvanced;
+        private Button btnFetchStats, btnValidate, btnCheckBlack, btnExpiryDemo, btnUpgrade, btnForgot, btnLogSend;
+        private TextBox txtUpgradeUser, txtUpgradeKey, txtForgotUser, txtForgotEmail, txtLogMsg;
+
+        public Form1() { InitializeComponent(); SetupAdvancedTab(); }
 
         private void SetStatus(string msg, bool isError = false, bool isOk = false)
         {
@@ -42,6 +47,55 @@ namespace EllenAuth_Examples_C__Forms_Simple
                 txtDashToken.Text = auth.SessionToken ?? "— not logged in —";
                 // also show var result hint
                 if (!string.IsNullOrEmpty(auth.response?.message)) lblVarResult.Text = "Result: " + auth.response.message;
+            } catch { }
+        }
+
+        private void SetupAdvancedTab()
+        {
+            try
+            {
+                tabAdvanced = new TabPage() { Text = "Advanced", BackColor = Color.White, Padding = new Padding(8) };
+                // Row 1: Stats / Validate / Blacklist / Expiry
+                btnFetchStats = new Button() { Text = "Fetch Stats", Location = new Point(10, 12), Size = new Size(96, 24), BackColor = Color.FromArgb(52, 152, 219), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnFetchStats.FlatAppearance.BorderSize = 0; btnFetchStats.Click += btnFetchStats_Click;
+                btnValidate = new Button() { Text = "Validate Session", Location = new Point(112, 12), Size = new Size(110, 24), BackColor = Color.FromArgb(39, 174, 96), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnValidate.FlatAppearance.BorderSize = 0; btnValidate.Click += btnValidate_Click;
+                btnCheckBlack = new Button() { Text = "Check Blacklist", Location = new Point(228, 12), Size = new Size(108, 24), BackColor = Color.FromArgb(44, 62, 80), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnCheckBlack.FlatAppearance.BorderSize = 0; btnCheckBlack.Click += btnCheckBlack_Click;
+                btnExpiryDemo = new Button() { Text = "Expiry (d/h/m)", Location = new Point(342, 12), Size = new Size(96, 24), BackColor = Color.FromArgb(142, 68, 173), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnExpiryDemo.FlatAppearance.BorderSize = 0; btnExpiryDemo.Click += btnExpiryDemo_Click;
+
+                // Row 2: Upgrade — username + key
+                var lblUp = new Label() { Text = "Upgrade: username + RAFF-key", Location = new Point(10, 50), Size = new Size(180, 15), Font = new Font("Segoe UI", 7f, FontStyle.Bold), ForeColor = Color.FromArgb(106, 13, 173) };
+                txtUpgradeUser = new TextBox() { Location = new Point(10, 66), Size = new Size(120, 23), Font = new Font("Consolas", 8f), Text = "testuser1" };
+                txtUpgradeKey = new TextBox() { Location = new Point(136, 66), Size = new Size(200, 23), Font = new Font("Consolas", 7f, FontStyle.Bold), Text = "RAFF-XXXX-XXXX-XXXX-XXXX" };
+                btnUpgrade = new Button() { Text = "Upgrade", Location = new Point(342, 66), Size = new Size(96, 23), BackColor = Color.FromArgb(230, 126, 34), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnUpgrade.FlatAppearance.BorderSize = 0; btnUpgrade.Click += btnUpgrade_Click;
+
+                // Row 3: Forgot — username + email
+                var lblFg = new Label() { Text = "Forgot (username + email → reset flow)", Location = new Point(10, 100), Size = new Size(220, 15), Font = new Font("Segoe UI", 7f), ForeColor = Color.Gray };
+                txtForgotUser = new TextBox() { Location = new Point(10, 116), Size = new Size(120, 23), Font = new Font("Consolas", 8f), Text = "testuser1" };
+                txtForgotEmail = new TextBox() { Location = new Point(136, 116), Size = new Size(200, 23), Font = new Font("Consolas", 8f), Text = "user@example.com" };
+                btnForgot = new Button() { Text = "Forgot", Location = new Point(342, 116), Size = new Size(96, 23), BackColor = Color.FromArgb(192, 57, 43), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnForgot.FlatAppearance.BorderSize = 0; btnForgot.Click += btnForgot_Click;
+
+                // Row 4: Log — message
+                var lblLog = new Label() { Text = "Log (pcuser + message → webhook + DB)", Location = new Point(10, 150), Size = new Size(220, 15), Font = new Font("Segoe UI", 7f), ForeColor = Color.Gray };
+                txtLogMsg = new TextBox() { Location = new Point(10, 166), Size = new Size(326, 23), Font = new Font("Consolas", 8f), Text = "hello from WinForms log" };
+                btnLogSend = new Button() { Text = "Send Log", Location = new Point(342, 166), Size = new Size(96, 23), BackColor = Color.FromArgb(44, 62, 80), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 7f, FontStyle.Bold) };
+                btnLogSend.FlatAppearance.BorderSize = 0; btnLogSend.Click += btnLog_Click;
+
+                // Row 5: Hint
+                var lblHint = new Label() { Text = "Live API: http://fi16.bot-hosting.cloud:26139  •  SDK: EllenAuth.cs supports all 22 customer endpoints + seller/web helpers", Location = new Point(10, 200), Size = new Size(430, 30), Font = new Font("Consolas", 6.5f), ForeColor = Color.Gray };
+
+                tabAdvanced.Controls.Add(btnFetchStats); tabAdvanced.Controls.Add(btnValidate); tabAdvanced.Controls.Add(btnCheckBlack); tabAdvanced.Controls.Add(btnExpiryDemo);
+                tabAdvanced.Controls.Add(lblUp); tabAdvanced.Controls.Add(txtUpgradeUser); tabAdvanced.Controls.Add(txtUpgradeKey); tabAdvanced.Controls.Add(btnUpgrade);
+                tabAdvanced.Controls.Add(lblFg); tabAdvanced.Controls.Add(txtForgotUser); tabAdvanced.Controls.Add(txtForgotEmail); tabAdvanced.Controls.Add(btnForgot);
+                tabAdvanced.Controls.Add(lblLog); tabAdvanced.Controls.Add(txtLogMsg); tabAdvanced.Controls.Add(btnLogSend);
+                tabAdvanced.Controls.Add(lblHint);
+                tabAuth.Controls.Add(tabAdvanced);
+                // Also extend Vars tab with live info
+                try { Text += $" • {API_URL}"; } catch { }
             } catch { }
         }
 
@@ -142,7 +196,7 @@ namespace EllenAuth_Examples_C__Forms_Simple
                 var data = await auth.LicenseAsync(key);
                 string msg = auth.response.message; if (string.IsNullOrEmpty(msg) && data != null && data.TryGetValue("message", out var m) && m != null) msg = m.ToString();
                 if (string.IsNullOrEmpty(msg)) msg = "License validated";
-                SetStatus($"{msg} — level {auth.user_data?.subscriptions?.Count >0 ? auth.user_data.subscriptions[0].subscription : "?"} (session {auth.SessionToken?.Substring(0, Math.Min(12, auth.SessionToken.Length))}...)", isOk: true);
+                SetStatus($"{msg} — level {(auth.user_data?.subscriptions?.Count >0 ? auth.user_data.subscriptions[0].subscription : "?")} (session {auth.SessionToken?.Substring(0, Math.Min(12, auth.SessionToken.Length))}...)", isOk: true);
                 UpdateDashboard(); tabAuth.SelectedTab = tabDashboard;
             }
             catch (EllenAuthException ex) { SetStatus($"license failed: {auth?.response?.message ?? ex.Message}", isError: true); }
@@ -280,6 +334,57 @@ namespace EllenAuth_Examples_C__Forms_Simple
                 SetStatus($"chat #{channel}: {msgs.Count} messages", isOk: true);
             }
             catch (EllenAuthException ex) { SetStatus($"chatget failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"chatget error: {ex.Message}", isError: true); }
+        }
+
+        // ---------- Advanced tab handlers — full SDK coverage (live 2026) ----------
+        private async void btnFetchStats_Click(object sender, EventArgs e)
+        {
+            if (auth == null) { SetStatus("Init first.", isError: true); return; }
+            try { await auth.fetchStats(); string s = $"Stats: users {auth.app_data.numUsers} online {auth.app_data.numOnlineUsers} keys {auth.app_data.numKeys} ver {auth.app_data.version}"; SetStatus(s, isOk: true); UpdateDashboard(); lblVarResult.Text = "Result: " + s; }
+            catch (EllenAuthException ex) { SetStatus($"fetchStats failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"fetchStats error: {ex.Message}", isError: true); }
+        }
+        private async void btnValidate_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login/license first — no session.", isError: true); return; }
+            try { bool ok = await auth.ValidateAsync(); SetStatus(ok ? $"Session valid — hwid {auth.user_data?.hwid ?? EllenAuth.EllenAuth.GetHWID()}" : $"Session invalid: {auth.response.message}", isOk: ok, isError: !ok); }
+            catch (Exception ex) { SetStatus($"validate error: {ex.Message}", isError: true); }
+        }
+        private void btnCheckBlack_Click(object sender, EventArgs e)
+        {
+            if (auth == null) { SetStatus("Init first.", isError: true); return; }
+            try { bool black = auth.checkblack(); SetStatus(black ? "Blacklisted (HWID/IP blocked)" : "Not blacklisted — clean", isError: black, isOk: !black); }
+            catch (EllenAuthException ex) { SetStatus($"checkblack failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"checkblack error: {ex.Message}", isError: true); }
+        }
+        private void btnExpiryDemo_Click(object sender, EventArgs e)
+        {
+            if (auth == null) { SetStatus("Login first to see expiry.", isError: true); return; }
+            try
+            {
+                string d = auth.expirydaysleft("days"), h = auth.expirydaysleft("hours"), m = auth.expirydaysleft("months");
+                string sub = auth.user_data?.subscriptions?.Count > 0 ? (auth.user_data.subscriptions[0].subscription ?? "default") : "—";
+                SetStatus($"Expiry: {d} days / {h} hours / {m} months — sub {sub}", isOk: true);
+            } catch (Exception ex) { SetStatus($"expirydaysleft error: {ex.Message}", isError: true); }
+        }
+        private async void btnUpgrade_Click(object sender, EventArgs e)
+        {
+            string user = txtUpgradeUser.Text.Trim(); string key = txtUpgradeKey.Text.Trim();
+            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(key)) { SetStatus("Enter username + RAFF-key to upgrade.", isError: true); return; }
+            if (auth == null) auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
+            try { await auth.upgradeAsync(user, key); SetStatus($"Upgrade OK — {user} → license {key.Substring(0, Math.Min(12, key.Length))}...", isOk: true); } catch (EllenAuthException ex) { SetStatus($"upgrade failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"upgrade error: {ex.Message}", isError: true); }
+        }
+        private async void btnForgot_Click(object sender, EventArgs e)
+        {
+            string user = txtForgotUser.Text.Trim(); string email = txtForgotEmail.Text.Trim();
+            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(email)) { SetStatus("Enter username + email for forgot.", isError: true); return; }
+            if (auth == null) auth = new EllenAuth.EllenAuth(APP_NAME, OWNER_ID, APP_SECRET, APP_VERSION, API_URL);
+            if (!auth.Initialized) try { await auth.InitAsync(); } catch (Exception ex) { SetStatus($"init failed: {ex.Message}", isError: true); return; }
+            try { await auth.forgotAsync(user, email); SetStatus($"Forgot sent — check seller dashboard for {user}", isOk: true); } catch (EllenAuthException ex) { SetStatus($"forgot failed: {ex.Message}", isError: true); } catch (Exception ex) { SetStatus($"forgot error: {ex.Message}", isError: true); }
+        }
+        private async void btnLog_Click(object sender, EventArgs e)
+        {
+            if (auth == null || string.IsNullOrEmpty(auth.SessionToken)) { SetStatus("Login first to send log (needs session).", isError: true); return; }
+            string msg = txtLogMsg.Text.Trim(); if (string.IsNullOrWhiteSpace(msg)) { SetStatus("Enter log message.", isError: true); return; }
+            try { await auth.logAsync(msg); SetStatus($"Log sent: {msg}", isOk: true); } catch (Exception ex) { SetStatus($"log error: {ex.Message}", isError: true); }
         }
     }
 }

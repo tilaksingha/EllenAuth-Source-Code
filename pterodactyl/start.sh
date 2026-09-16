@@ -1,18 +1,19 @@
 #!/bin/bash
 set -e
 
-# RAFF AUTH — Pterodactyl / bot-hosting.net aesthetic start (stunning + hosting-aware)
-# Fixes: [Errno 99] cannot assign requested address ('37.27.141.177', 26139)
+# RAFF AUTH — Pterodactyl / WispByte aesthetic start (stunning + hosting-aware)
+# Fixes: [Errno 99] cannot assign requested address ('78.154.103.48', 10210 / old 37.27.141.177,26139)
 # Root cause: binding to public IP instead of 0.0.0.0 + ignoring SERVER_PORT
-# Fix: always bind 0.0.0.0 and use SERVER_PORT from panel (fi16:26139)
+# Fix: always bind 0.0.0.0 and use SERVER_PORT from panel (WispByte FREE-EU-RO-43:10210)
+# CHANGE HOST: just edit .env -> SERVER_PORT/PUBLIC_HOST/PUBLIC_IP/HOSTING_NODE (no code)
 # Colors — Pterodactyl web console supports them
 BRAND='\033[38;5;93m'; BRIGHT='\033[38;5;135m'; NEON='\033[38;5;171m'; CYAN='\033[38;5;51m'; CYAN_BRIGHT='\033[38;5;87m'; GREEN='\033[38;5;84m'; YELLOW='\033[38;5;221m'; RED='\033[38;5;196m'; GRAY='\033[38;5;245m'; GRAY_DARK='\033[38;5;240m'; WHITE='\033[97m'; BOLD='\033[1m'; DIM='\033[2m'; RESET='\033[0m'
 CHECK='\033[38;5;84m✔\033[0m'; CROSS='\033[38;5;196m✘\033[0m'; WARNI='\033[38;5;221m⚠\033[0m'
 
-# ── Hosting port resolution (bot-hosting.net PRIMARY = SERVER_PORT) ─────────
+# ── Hosting port resolution (Pterodactyl PRIMARY = SERVER_PORT) ─────────
 # Priority: SERVER_PORT > PORT > API_PORT > 8000
-# bot-hosting.net allocates 26139 as SERVER_PORT (see Network tab: fi16.bot-hosting.cloud:26139)
-RESOLVED_PORT="${SERVER_PORT:-${PORT:-${API_PORT:-8000}}}"
+# WispByte allocates 10210 as SERVER_PORT (FREE-EU-RO-43 78.154.103.48:10210) | old fi16 26139
+RESOLVED_PORT="${SERVER_PORT:-${PORT:-${API_PORT:-10210}}}"
 # Ensure SERVER_PORT is exported for Python config (pydantic fallback)
 export SERVER_PORT="$RESOLVED_PORT"
 export PORT="$RESOLVED_PORT"
@@ -23,7 +24,8 @@ export API_PORT="$RESOLVED_PORT"
 RAW_HOST="${API_HOST:-0.0.0.0}"
 EFFECTIVE_HOST="0.0.0.0"
 NEEDS_CORRECTION=false
-if [[ "$RAW_HOST" == "37.27.141.177" ]] || [[ "$RAW_HOST" == "fi16.bot-hosting.cloud" ]] || [[ "$RAW_HOST" == *".bot-hosting.cloud"* ]]; then
+# Detect public IP/host mis-config (covers WispByte + old bot-hosting)
+if [[ "$RAW_HOST" == "78.154.103.48" ]] || [[ "$RAW_HOST" == "37.27.141.177" ]] || [[ "$RAW_HOST" == "fi16.bot-hosting.cloud" ]] || [[ "$RAW_HOST" == *".bot-hosting.cloud"* ]] || [[ "$RAW_HOST" == *".wispbyte"* ]] || [[ "$RAW_HOST" == "FREE-EU-RO-43" ]]; then
   NEEDS_CORRECTION=true
   EFFECTIVE_HOST="0.0.0.0"
 elif [[ "$RAW_HOST" != "0.0.0.0" && "$RAW_HOST" != "127.0.0.1" && "$RAW_HOST" != "localhost" ]]; then
@@ -39,23 +41,34 @@ else
 fi
 export API_HOST="$EFFECTIVE_HOST"
 
-# Detect hosting mode (bot-hosting.net injects SERVER_PORT, e.g., 26139 on fi16)
+# Detect hosting mode (WispByte / Pterodactyl injects SERVER_PORT, e.g., 10210 on FREE-EU-RO-43)
 IS_HOSTING=false
-if [[ -n "$SERVER_PORT" || -n "$PORT" || "$EFFECTIVE_HOST" == "0.0.0.0" && "$RESOLVED_PORT" == "26139" ]]; then
+if [[ -n "$SERVER_PORT" || -n "$PORT" || "$EFFECTIVE_HOST" == "0.0.0.0" && ( "$RESOLVED_PORT" == "10210" || "$RESOLVED_PORT" == "26139" ) ]]; then
   IS_HOSTING=true
 fi
 # Legacy: .env_hosting was used before; now unified .env (check for backward compat)
 if [[ -f ".env_hosting" && "$IS_HOSTING" != true ]]; then
   IS_HOSTING=true
 fi
-PUBLIC_HOST="${PUBLIC_HOST:-fi16.bot-hosting.cloud}"
-PUBLIC_IP="${PUBLIC_IP:-37.27.141.177}"
+# Public host — read from .env so host move needs only .env edit (fallback WispByte)
+HOSTING_NODE="${HOSTING_NODE:-FREE-EU-RO-43}"
+PUBLIC_HOST="${PUBLIC_HOST:-78.154.103.48}"
+PUBLIC_IP="${PUBLIC_IP:-78.154.103.48}"
 if [[ "$IS_HOSTING" == true ]]; then
-  PUBLIC_HOST="${PUBLIC_HOST:-fi16.bot-hosting.cloud}"
+  PUBLIC_HOST="${PUBLIC_HOST:-78.154.103.48}"
+  PUBLIC_IP="${PUBLIC_IP:-78.154.103.48}"
+  HOSTING_NODE="${HOSTING_NODE:-FREE-EU-RO-43}"
 else
   PUBLIC_HOST="127.0.0.1"
+  PUBLIC_IP="127.0.0.1"
+  HOSTING_NODE="local"
 fi
-NODE="$(echo "$PUBLIC_HOST" | cut -d'.' -f1)"
+# Node name for banner — use HOSTING_NODE if set (FREE-EU-RO-43), else derive from host
+if [[ -n "$HOSTING_NODE" && "$HOSTING_NODE" != "local" ]]; then
+  NODE="$HOSTING_NODE"
+else
+  NODE="$(echo "$PUBLIC_HOST" | cut -d'.' -f1)"
+fi
 ENV_FILE=".env"
 if [[ -f ".env_hosting" ]]; then
   ENV_FILE=".env_hosting (legacy)"
@@ -88,8 +101,8 @@ echo ""
 # ── Hosting diagnostics / Errno 99 hints ────────────────────────────────────
 if [[ "$NEEDS_CORRECTION" == true ]]; then
   echo -e "${YELLOW}  ⚠  Bind correction: ${WHITE}$RAW_HOST:$RESOLVED_PORT${YELLOW} → ${WHITE}0.0.0.0:$RESOLVED_PORT${YELLOW}  (Pterodactyl containers must use 0.0.0.0, never public IP)${RESET}"
-  echo -e "${GRAY}     That public IP error caused: [Errno 99] cannot assign requested address ('37.27.141.177', 26139)${RESET}"
-  echo -e "${GRAY}     Fix applied automatically — ensure .env has API_HOST=0.0.0.0 (SERVER_PORT=26139 from panel)${RESET}"
+  echo -e "${GRAY}     That public IP error caused: [Errno 99] cannot assign requested address ('${PUBLIC_IP}', ${RESOLVED_PORT})${RESET}"
+  echo -e "${GRAY}     Fix applied automatically — ensure .env has API_HOST=0.0.0.0 (SERVER_PORT=${RESOLVED_PORT} from panel/.env)${RESET}"
   echo ""
 fi
 if [[ "$IS_HOSTING" == true ]]; then
@@ -101,8 +114,9 @@ if [[ "$IS_HOSTING" == true ]]; then
   else
     echo -e "${YELLOW}  ⚠  No .env file — using env vars from panel${RESET}"
   fi
-  echo -e "${GRAY}  Tip:  Network tab → Exposed ports → 26139 Primary = SERVER_PORT  (free tier: only primary)${RESET}"
+  echo -e "${GRAY}  Tip:  Network tab → Exposed ports → ${RESOLVED_PORT} Primary = SERVER_PORT  (WispByte FREE-EU-RO-43)${RESET}"
   echo -e "${GRAY}  Code:  port = int(os.environ.get(\"SERVER_PORT\", 8000))  +  uvicorn(host=\"0.0.0.0\", port=port)${RESET}"
+  echo -e "${GRAY}  To move host: edit .env SERVER_PORT/PORT/PUBLIC_HOST/PUBLIC_IP/HOSTING_NODE + Website/.env NEXT_PUBLIC_RAFF_API${RESET}"
   echo -e "${GRAY}  RAM:  256MB is enough with current requirements (wheels); 512MB+ needed if you unpin sqlalchemy${RESET}"
   echo ""
 fi

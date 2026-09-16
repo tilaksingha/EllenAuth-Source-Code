@@ -15,7 +15,7 @@ namespace EllenAuthDllExample
             "TOUPPMTMC6",
             "501b3d87e2b03a5be7d44d80b6e5fdb46f4bd07f4bc3f1dbc35854019121757d",
             "2.5",
-            "http://localhost:8000"
+            "http://fi16.bot-hosting.cloud:26139"
         );
 
         // Called by host (injected) — works whether host is HD-Player.exe or any EXE where most auths fail
@@ -55,7 +55,7 @@ namespace EllenAuthDllExample
     // Works inside DLL injected process where Main() is never called — static ctor runs on first access / on Load().
     public static class BootstrapRuntimeDllExample
     {
-        public static readonly api Auth = new api("raff2","TOUPPMTMC6","501b3d87e2b03a5be7d44d80b6e5fdb46f4bd07f4bc3f1dbc35854019121757d","2.5","http://localhost:8000");
+        public static readonly api Auth = new api("raff2","TOUPPMTMC6","501b3d87e2b03a5be7d44d80b6e5fdb46f4bd07f4bc3f1dbc35854019121757d","2.5","http://fi16.bot-hosting.cloud:26139");
         static BootstrapRuntimeDllExample()
         {
             EllenAuth.EllenAuth.IsLibraryMode = true;

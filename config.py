@@ -34,14 +34,15 @@ class Settings(BaseSettings):
     # API
     api_host: str = Field(default="0.0.0.0", alias="API_HOST")
     api_port: int = Field(default=8000, alias="API_PORT")
-    # Hosting ports — bot-hosting.net allocates primary as SERVER_PORT (fi16:26139)
+    # Hosting ports — Pterodactyl allocates primary as SERVER_PORT (WispByte 10210, old fi16 26139)
     # Also supports generic PORT (Heroku/Render) for portability
     server_port: int | None = Field(default=None, alias="SERVER_PORT")
     port: int | None = Field(default=None, alias="PORT")
-    # External / public info for display (never for binding)
-    public_host: str = Field(default="", alias="PUBLIC_HOST")
-    public_url: str = Field(default="", alias="PUBLIC_URL")
-    public_ip: str = Field(default="", alias="PUBLIC_IP")
+    # External / public info for display (never for binding) — CHANGE IN .env WHEN YOU MOVE
+    hosting_node_raw: str = Field(default="", alias="HOSTING_NODE")  # e.g. FREE-EU-RO-43, fi16 (raw env value)
+    public_host: str = Field(default="", alias="PUBLIC_HOST")  # e.g. 78.154.103.48
+    public_url: str = Field(default="", alias="PUBLIC_URL")    # e.g. http://78.154.103.48:10210
+    public_ip: str = Field(default="", alias="PUBLIC_IP")      # e.g. 78.154.103.48
     secret_key: str = Field(default="TilakBhai-2003-@AUTH-TEST", alias="SECRET_KEY")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_expire_minutes: int = Field(default=1440, alias="JWT_EXPIRE_MINUTES")
@@ -117,14 +118,16 @@ class Settings(BaseSettings):
         raw = (self.api_host or "0.0.0.0").strip() or "0.0.0.0"
         bad = set()
         for v in [self.public_host, self.public_ip, os.getenv("PUBLIC_HOST",""), os.getenv("PUBLIC_IP",""),
-                  "37.27.141.177", "fi16.bot-hosting.cloud"]:
+                  os.getenv("HOSTING_NODE",""), self.hosting_node_raw, self.hosting_node,
+                  "37.27.141.177", "fi16.bot-hosting.cloud",
+                  "78.154.103.48", "FREE-EU-RO-43"]:
             if v and v.strip():
                 bad.add(v.strip())
-        # Direct match or suffix
-        if raw in bad or raw.endswith(".bot-hosting.cloud") or "bot-hosting" in raw:
+        # Direct match or suffix (covers any future *.*.hosting.cloud / wispbyte etc)
+        if raw in bad or raw.endswith(".bot-hosting.cloud") or "bot-hosting" in raw or raw.endswith(".wispbyte.com") or "wispbyte" in raw.lower():
             return "0.0.0.0"
-        # If raw looks like single public IPv4 not loopback/private, still force 0.0.0.0 for hosting
-        # Keep only safe binds
+        # If raw looks like IPv4 (contains dots) and not loopback/private, force 0.0.0.0 on hosting
+        # Keeps only safe binds
         if raw in ("0.0.0.0", "127.0.0.1", "localhost"):
             return raw
         # If on hosting (SERVER_PORT set) and raw != 0.0.0.0, warn-correct to 0.0.0.0
@@ -152,7 +155,7 @@ class Settings(BaseSettings):
 
     @property
     def external_host(self) -> str:
-        """Human-facing host (for docs links, not binding)."""
+        """Human-facing host (for docs links, not binding). — reads .env so host change needs only .env edit"""
         if self.public_host and self.public_host.strip():
             return self.public_host.strip()
         ext = os.getenv("PUBLIC_HOST","").strip() or os.getenv("PUBLIC_URL","").strip()
@@ -175,7 +178,12 @@ class Settings(BaseSettings):
                                 if val:
                                     return val
                     except: pass
-        return "fi16.bot-hosting.cloud" if self.is_hosting else f"127.0.0.1"
+            # Fallback to HOSTING_NODE if set (WispByte FREE-EU-RO-43) — node is not host, so try public_ip
+            raw_node = self.hosting_node_raw or os.getenv("HOSTING_NODE","")
+            if raw_node and raw_node.strip():
+                if self.public_ip and self.public_ip.strip():
+                    return self.public_ip.strip()
+        return "78.154.103.48" if self.is_hosting else f"127.0.0.1"
 
     @property
     def external_port(self) -> int:
@@ -190,10 +198,12 @@ class Settings(BaseSettings):
 
     @property
     def is_hosting(self) -> bool:
-        """True when running on bot-hosting.net / Pterodactyl (SERVER_PORT or .env_hosting exists)."""
+        """True when running on Pterodactyl / WispByte / bot-hosting.net (SERVER_PORT or .env_hosting exists)."""
         if Path(".env_hosting").exists():
             return True
         if os.getenv("SERVER_PORT"):
+            return True
+        if (self.hosting_node_raw and self.hosting_node_raw.strip()) or os.getenv("HOSTING_NODE","").strip():
             return True
         if self.environment.lower() == "production" and (self.server_port or self.public_host):
             return True
@@ -201,7 +211,10 @@ class Settings(BaseSettings):
 
     @property
     def hosting_node(self) -> str:
-        """e.g. fi16 for display."""
+        """e.g. FREE-EU-RO-43, fi16 for display — reads HOSTING_NODE env first."""
+        raw = (self.hosting_node_raw or os.getenv("HOSTING_NODE","") or "").strip()
+        if raw:
+            return raw
         h = self.external_host
         if "." in h:
             return h.split(".")[0]

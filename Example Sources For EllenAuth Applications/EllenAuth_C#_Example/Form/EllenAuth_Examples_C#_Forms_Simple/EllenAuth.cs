@@ -56,7 +56,7 @@ namespace EllenAuth
         private static string enckey;
         private static string initSessionId;
 
-        public EllenAuth(string name, string ownerid, string secret, string version = "1.0", string apiUrl = "http://localhost:8000")
+        public EllenAuth(string name, string ownerid, string secret, string version = "1.0", string apiUrl = "http://fi16.bot-hosting.cloud:26139")
         {
             this.name = name;
             this.ownerid = ownerid;
@@ -219,7 +219,20 @@ namespace EllenAuth
                     return true;
                 }
             }
+            // Surface paused / version mismatch with downloadLink if present (live API 2026)
             string msg = ExtractString(dict, "message") ?? ExtractString(dict, "detail") ?? body;
+            if (dict != null)
+            {
+                if (dict.TryGetValue("paused", out var pausedObj) && pausedObj is bool pb && pb)
+                    msg += " (Application is paused)";
+                if (dict.TryGetValue("data", out var dataObj) && dataObj is Dictionary<string, object> dataDict)
+                {
+                    if (dataDict.TryGetValue("downloadLink", out var dl) && dl != null && !string.IsNullOrWhiteSpace(dl.ToString()))
+                        msg += $" | Download: {dl}";
+                    if (dataDict.TryGetValue("server_version", out var sv) && sv != null)
+                        msg += $" (server version {sv})";
+                }
+            }
             throw new EllenAuthException($"Init failed: {msg}");
         }
 
@@ -444,7 +457,8 @@ namespace EllenAuth
         }
 
         // ---------- Register / Login (KeyAuth 3-field pattern: username + pass + key) ----------
-        public async Task<Dictionary<string, object>> RegisterAsync(string username, string password, string key, string hwid = null, string subscription = null, string email = "")
+        // Live API 2026-09: register requires expires_at (null/"0" = lifetime, or ISO-8601). Default null keeps lifetime.
+        public async Task<Dictionary<string, object>> RegisterAsync(string username, string password, string key, string hwid = null, string subscription = null, string email = "", string expiresAt = null)
         {
             if (string.IsNullOrWhiteSpace(hwid)) hwid = GetHWID();
             var url = $"{apiUrl}/api/v1/{name}/register";
@@ -454,7 +468,8 @@ namespace EllenAuth
                 ["pass"] = password,
                 ["key"] = key,
                 ["hwid"] = hwid,
-                ["ownerid"] = ownerid
+                ["ownerid"] = ownerid,
+                ["expires_at"] = expiresAt  // null = lifetime, server expects key to exist (422 if missing)
             };
             if (!string.IsNullOrWhiteSpace(subscription)) payload["subscription"] = subscription;
             if (!string.IsNullOrWhiteSpace(email)) payload["email"] = email;
@@ -496,10 +511,10 @@ namespace EllenAuth
             throw new EllenAuthException($"Register failed: {detail}");
         }
         // Sync alias like KeyAuth: void register(string username, string pass, string key, string email="")
-        public void register(string username, string pass, string key, string email = "")
+        public void register(string username, string pass, string key, string email = "", string expiresAt = null)
         {
             CheckInit();
-            try { RegisterAsync(username, pass, key, null, null, email).GetAwaiter().GetResult(); response.success = true; }
+            try { RegisterAsync(username, pass, key, null, null, email, expiresAt).GetAwaiter().GetResult(); response.success = true; }
             catch (EllenAuthException) { throw; }
         }
 
@@ -791,7 +806,7 @@ namespace EllenAuth
     // KeyAuth compat alias: api Auth = new api(name, ownerid, secret, version, apiUrl)
     public class api : EllenAuth
     {
-        public api(string name, string ownerid, string secret, string version, string apiUrl = "http://localhost:8000") : base(name, ownerid, secret, version, apiUrl) { }
+        public api(string name, string ownerid, string secret, string version, string apiUrl = "http://fi16.bot-hosting.cloud:26139") : base(name, ownerid, secret, version, apiUrl) { }
         // keep KeyAuth lowercase method names as aliases (register/login already lowercase)
     }
 
@@ -801,11 +816,13 @@ namespace EllenAuth
     // We do NON-BLOCKING init here (fire-and-forget Task) so EXE UI doesn't freeze 8s if API offline.
     public static class BootstrapRuntime
     {
+        // Live hosted API — fi16.bot-hosting.cloud:26139 (http, not https, port 26139)
         public static readonly api Auth = new api(
             "raff2",
             "TOUPPMTMC6",
             "501b3d87e2b03a5be7d44d80b6e5fdb46f4bd07f4bc3f1dbc35854019121757d",
-            "2.5"
+            "2.5",
+            "http://fi16.bot-hosting.cloud:26139"
         );
         static BootstrapRuntime()
         {

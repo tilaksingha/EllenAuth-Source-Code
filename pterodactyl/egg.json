@@ -30,22 +30,52 @@
   "variables": [
     {
       "name": "Server Port (Primary)",
-      "description": "Primary port allocated by bot-hosting.net (pterodactyl SERVER_PORT) — e.g., fi16:26139. Panel → Network → Exposed ports → Primary = SERVER_PORT. Code auto-prefers SERVER_PORT over API_PORT (fixes Errno 99). Leave 26139 for fi16 or match your panel allocation.",
+      "description": "Primary port allocated by Pterodactyl (WispByte SERVER_PORT) — e.g., FREE-EU-RO-43:10210. Panel → Network → Exposed ports → Primary = SERVER_PORT. Code auto-prefers SERVER_PORT over API_PORT (fixes Errno 99). Change .env SERVER_PORT/PORT/PUBLIC_HOST when you move hosts. Old fi16:26139.",
       "env_variable": "SERVER_PORT",
-      "default_value": "26139",
+      "default_value": "10210",
       "user_viewable": true,
-      "user_editable": false,
+      "user_editable": true,
       "rules": "required|integer",
       "field_type": "text"
     },
     {
       "name": "API Port (Fallback)",
-      "description": "Fallback port if SERVER_PORT not set. On bot-hosting.net, SERVER_PORT (26139) is used; API_PORT is fallback for local dev (8000).",
+      "description": "Fallback port if SERVER_PORT not set. On WispByte, SERVER_PORT (10210) is used; API_PORT is fallback for local dev (10210). Old: 26139.",
       "env_variable": "API_PORT",
-      "default_value": "8000",
+      "default_value": "10210",
       "user_viewable": true,
-      "user_editable": false,
+      "user_editable": true,
       "rules": "required|integer",
+      "field_type": "text"
+    },
+    {
+      "name": "Public Host",
+      "description": "Public host/IP for docs links — e.g., WispByte 78.154.103.48. Change when you move hosts (no code).",
+      "env_variable": "PUBLIC_HOST",
+      "default_value": "78.154.103.48",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "string",
+      "field_type": "text"
+    },
+    {
+      "name": "Public IP",
+      "description": "Public IP (same as host for WispByte) — e.g., 78.154.103.48. Used for external URL display and Errno 99 fix.",
+      "env_variable": "PUBLIC_IP",
+      "default_value": "78.154.103.48",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "string",
+      "field_type": "text"
+    },
+    {
+      "name": "Hosting Node",
+      "description": "Node name for banner — e.g., FREE-EU-RO-43 (WispByte) or fi16 (old). Change when you move.",
+      "env_variable": "HOSTING_NODE",
+      "default_value": "FREE-EU-RO-43",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "string",
       "field_type": "text"
     },
     {
